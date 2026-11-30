@@ -138,7 +138,7 @@ function populateModels() {
   const select = $('model-select');
   const models = getAvailableModels();
   const config = getConfig();
-  select.innerHTML = '';
+  select.replaceChildren();
   models.forEach((model) => {
     const opt = document.createElement('option');
     opt.value = model.id;
@@ -158,13 +158,12 @@ async function handleLoadModel() {
   const loadBtn = $('btn-load-model');
   const progressContainer = $('progress-container');
   const progressBar = $('progress-bar');
-  const progressFill = $('progress-fill');
   const progressText = $('progress-text');
   const modelBadge = $('model-badge');
 
   const setProgress = (pct) => {
-    progressFill.style.transform = `scaleX(${pct / 100})`;
-    progressBar.setAttribute('aria-valuenow', String(pct));
+    const clamped = Math.max(0, Math.min(100, pct));
+    progressBar.value = clamped;
   };
 
   loadBtn.disabled = true;
@@ -252,9 +251,19 @@ function setStartButton(active) {
   const btn = $('btn-start');
   btn.classList.toggle('active', active);
   btn.querySelector('span').textContent = active ? '모니터링 중지' : '모니터링 시작';
-  btn.querySelector('svg').innerHTML = active
-    ? '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>'
-    : '<polygon points="6,4 20,12 6,20"/>';
+  const svg = btn.querySelector('svg');
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  if (active) {
+    const r1 = document.createElementNS(SVG_NS, 'rect');
+    r1.setAttribute('x', '6'); r1.setAttribute('y', '5'); r1.setAttribute('width', '4'); r1.setAttribute('height', '14'); r1.setAttribute('rx', '1');
+    const r2 = document.createElementNS(SVG_NS, 'rect');
+    r2.setAttribute('x', '14'); r2.setAttribute('y', '5'); r2.setAttribute('width', '4'); r2.setAttribute('height', '14'); r2.setAttribute('rx', '1');
+    svg.replaceChildren(r1, r2);
+  } else {
+    const poly = document.createElementNS(SVG_NS, 'polygon');
+    poly.setAttribute('points', '6,4 20,12 6,20');
+    svg.replaceChildren(poly);
+  }
 }
 
 async function toggleMonitoring() {
@@ -523,7 +532,10 @@ function renderSteps(history) {
 function renderHistory(history) {
   const list = $('history-list');
   if (history.length === 0) {
-    list.innerHTML = '<div class="history-empty">아직 분석 기록이 없습니다.</div>';
+    const empty = document.createElement('div');
+    empty.className = 'history-empty';
+    empty.textContent = '아직 분석 기록이 없습니다.';
+    list.replaceChildren(empty);
     return;
   }
 
@@ -531,25 +543,34 @@ function renderHistory(history) {
     const info = getFocusDisplayInfo(entry.status);
     const item = document.createElement('div');
     item.className = 'history-item';
-    item.innerHTML = `
-      <div class="history-dot ${entry.status}"></div>
-      <div class="history-body">
-        <div class="history-text">${escapeHtml(entry.text)}</div>
-        <div class="history-meta">
-          <span class="history-time">${new Date(entry.at).toLocaleTimeString('ko-KR')}</span>
-          <span class="history-status ${entry.status}">${info.label}</span>
-        </div>
-      </div>
-    `;
+
+    const dot = document.createElement('div');
+    dot.className = `history-dot ${entry.status}`;
+
+    const body = document.createElement('div');
+    body.className = 'history-body';
+
+    const text = document.createElement('div');
+    text.className = 'history-text';
+    text.textContent = entry.text;
+
+    const meta = document.createElement('div');
+    meta.className = 'history-meta';
+
+    const time = document.createElement('span');
+    time.className = 'history-time';
+    time.textContent = new Date(entry.at).toLocaleTimeString('ko-KR');
+
+    const status = document.createElement('span');
+    status.className = `history-status ${entry.status}`;
+    status.textContent = info.label;
+
+    meta.append(time, status);
+    body.append(text, meta);
+    item.append(dot, body);
     return item;
   });
   list.replaceChildren(...items);
-}
-
-function escapeHtml(text) {
-  const div = document.createElement('div');
-  div.textContent = text;
-  return div.innerHTML;
 }
 
 // ========================================
