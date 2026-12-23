@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>AI 근무 집중도 모니터</title>
-    <meta name="description" content="웹캠 영상을 브라우저 안에서 바로 분석해 집중 · 산만 · 부재를 판정합니다. 서버 전송 없는 완전 로컬 처리.">
+    <meta name="description" content="카메라 영상이나 사진을 브라우저 안에서 분석해 집중 · 산만 · 부재를 판정합니다. 영상과 사진은 서버로 보내지 않습니다.">
     <meta name="theme-color" content="#0b1017">
     <meta name="color-scheme" content="dark">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -44,41 +44,33 @@
 
             <h1 class="landing-title">브라우저에서 실행되는<br>AI 집중도 분석</h1>
             <p class="landing-desc">
-                비전 모델이 GPU 가속으로 실시간 영상을 분석합니다.<br>
-                서버 전송 없이, 브라우저 안에서 완전 로컬 처리.
+                카메라 영상이나 사진 한 장을 AI가 보고 집중 · 산만 · 부재 중 하나의 등을 켭니다.
+                모든 분석은 이 기기에서 끝나며, 영상과 사진은 서버로 보내지 않습니다.
             </p>
 
-            <ul class="plate-stack" aria-label="주요 기능">
-                <li class="plate">실시간 얼굴 감지</li>
-                <li class="plate">집중 / 산만 / 부재 판정</li>
-                <li class="plate">데이터 외부 전송 없음</li>
-            </ul>
-
             <div class="landing-actions">
-                <button id="landing-enter-btn" class="btn btn-guide btn-xl" type="button">
-                    <span>시작하기</span>
+                <a class="btn btn-guide btn-xl" href="#camera">
+                    <span>카메라로 시작</span>
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <line x1="4" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/>
                     </svg>
-                </button>
-                <p class="landing-footnote">WebGPU 가속 · Chrome/Edge 데스크톱 브라우저 권장</p>
+                </a>
+                <a class="btn btn-plate btn-xl" href="#photo">카메라 없이 사진으로</a>
             </div>
 
-            <div id="mobile-warning" class="mobile-warning hidden" role="note">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                    <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
-                </svg>
-                <span>모바일에서는 AI 모델 실행이 제한될 수 있습니다. 가벼운 얼굴 감지 모델(약 3.6MB)로 동작합니다.</span>
-            </div>
+            <ul class="landing-facts">
+                <li>회원 가입 없이 바로 쓸 수 있습니다.</li>
+                <li>WebGPU가 없는 브라우저와 휴대전화에서는 가벼운 얼굴 감지 모델로 작동합니다.</li>
+                <li>판정은 참고용이며 정확도를 측정한 적이 없습니다.</li>
+            </ul>
         </div>
     </div>
 
     <!-- 메인 앱 -->
-    <div id="app" class="app hidden">
+    <div id="app" class="app hidden" data-source="camera">
 
         <header class="header">
-            <p class="wordmark">
+            <a class="wordmark" href="#" aria-label="AI 근무 집중도 모니터 첫 화면">
                 <svg class="wordmark-mark" width="12" height="26" viewBox="0 0 14 30" aria-hidden="true">
                     <rect x="0.5" y="0.5" width="13" height="29" rx="3" fill="none" stroke="currentColor"/>
                     <circle cx="7" cy="7" r="3" fill="currentColor" opacity=".35"/>
@@ -86,38 +78,52 @@
                     <circle cx="7" cy="23" r="3" fill="var(--go)"/>
                 </svg>
                 <span class="header-title">AI 근무 집중도 모니터</span>
-            </p>
+            </a>
             <div class="header-right">
-                <span id="webgpu-badge" class="badge badge-neutral">GPU 확인 중...</span>
-                <span id="model-badge" class="badge badge-neutral">AI 모델 미로드</span>
+                <span id="webgpu-badge" class="badge badge-neutral">WebGPU 확인 중</span>
+                <span id="model-badge" class="badge badge-neutral">모델 준비 전</span>
             </div>
         </header>
 
         <main class="main">
 
             <!-- 카메라 + 신호등 + 설정 -->
-            <section class="stage" aria-label="카메라와 판정 신호">
-                <div class="video-wrapper" id="video-wrapper" data-camera="off">
-                    <video id="webcam-video" autoplay muted playsinline></video>
-                    <canvas id="face-overlay-canvas" class="face-overlay-canvas"></canvas>
+            <section class="stage" aria-label="입력과 판정 신호">
+                <nav class="source-switch" aria-label="분석할 대상">
+                    <a id="source-camera" href="#camera">카메라</a>
+                    <a id="source-photo" href="#photo">사진</a>
+                </nav>
+
+                <div class="video-wrapper" id="video-wrapper" data-view="idle">
+                    <video id="webcam-video" autoplay muted playsinline aria-label="내 카메라 화면"></video>
+                    <canvas id="face-overlay-canvas" class="face-overlay-canvas" aria-hidden="true"></canvas>
+                    <canvas id="photo-canvas" class="photo-canvas" role="img" aria-label="고른 사진"></canvas>
 
                     <div class="camera-idle" aria-hidden="true">
                         <img src="/images/lens-idle-720.webp" width="720" height="720" alt="" decoding="async">
                     </div>
-                    <p class="camera-idle-text" id="camera-idle-text">카메라 꺼짐 — 모델을 로드한 뒤 모니터링을 시작하세요.</p>
+                    <p class="camera-idle-text" id="camera-idle-text"></p>
 
                     <span class="osd-corner osd-tl" aria-hidden="true"></span>
                     <span class="osd-corner osd-tr" aria-hidden="true"></span>
                     <span class="osd-corner osd-bl" aria-hidden="true"></span>
                     <span class="osd-corner osd-br" aria-hidden="true"></span>
 
-                    <div id="focus-overlay" class="focus-overlay">
-                        <div id="focus-indicator" class="focus-indicator">
+                    <div class="focus-overlay">
+                        <div class="focus-indicator">
                             <span id="focus-icon" class="focus-icon" aria-hidden="true"></span>
                             <span id="focus-label" class="focus-label">대기 중</span>
                         </div>
                     </div>
-                    <div id="capture-flash" class="capture-flash"></div>
+
+                    <div id="prep" class="prep hidden">
+                        <p id="prep-title" class="prep-title" role="status"></p>
+                        <progress id="progress-bar" class="progress-bar" aria-labelledby="prep-title" value="0" max="100"></progress>
+                        <div class="prep-foot">
+                            <span id="progress-text" class="progress-text"></span>
+                            <button id="btn-cancel-load" class="btn btn-ghost btn-sm" type="button">취소</button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- 신호등: 세 등이 항상 보이고 하나만 점등 -->
@@ -146,47 +152,40 @@
                 </div>
 
                 <div class="stage-controls">
-                    <button id="btn-start" class="btn btn-go" type="button" disabled>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
-                        <span>모니터링 시작</span>
+                    <button id="btn-start" class="btn btn-go only-camera" type="button">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon class="icon-play" points="6,4 20,12 6,20"/><rect class="icon-stop" x="5" y="5" width="14" height="14" rx="1"/></svg>
+                        <span id="btn-start-label">카메라 시작</span>
                     </button>
-                    <div class="control-group">
-                        <label class="control-label" for="resolution-select">해상도</label>
-                        <select id="resolution-select" class="select">
-                            <option value="256">256px (빠름)</option>
-                            <option value="384" selected>384px (권장)</option>
-                            <option value="448">448px</option>
-                            <option value="512">512px (정밀)</option>
-                        </select>
-                    </div>
+                    <button id="btn-pick" class="btn btn-go only-photo" type="button">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="15.5" cy="8.5" r="1.2"/></svg>
+                        <span>사진 고르기</span>
+                    </button>
+                    <input id="photo-input" class="visually-hidden" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true">
+                    <button id="btn-reanalyze" class="btn btn-ghost only-photo" type="button">이 사진 다시 분석</button>
+                    <p id="cost-note" class="cost-note"></p>
                 </div>
 
                 <div id="app-notice" class="notice hidden" role="alert">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="7.5" x2="12" y2="13"/><line x1="12" y1="16.5" x2="12.01" y2="16.5"/></svg>
                     <p id="app-notice-text"></p>
+                    <button id="app-notice-action" class="btn btn-plate btn-sm hidden" type="button"></button>
                     <button id="app-notice-close" class="btn btn-ghost btn-sm" type="button" aria-label="안내 닫기">닫기</button>
                 </div>
 
-                <!-- 모델 준비: 안내 표지판 -->
-                <section class="guide-sign model-section" aria-labelledby="model-heading">
-                    <h2 id="model-heading" class="guide-sign-title">
-                        AI 모델 준비
-                        <span class="guide-sign-sub">첫 실행 때 모델을 내려받아 브라우저에 저장합니다</span>
-                    </h2>
-                    <div class="model-row">
-                        <label class="control-label" for="model-select">AI 모델</label>
-                        <select id="model-select" class="select"></select>
-                        <button id="btn-load-model" class="btn btn-plate" type="button">모델 로드</button>
+                <div class="samples only-photo">
+                    <h2 class="samples-title">예시 사진 <span>AI로 만든 이미지이며 실제 인물이 아닙니다.</span></h2>
+                    <div class="samples-row">
+                        <button class="sample" type="button" data-sample="front" data-name="예시: 화면을 보는 사람">
+                            <img src="/samples/front.webp" width="1024" height="768" alt="" loading="lazy" decoding="async"><span>화면을 보는 사람</span>
+                        </button>
+                        <button class="sample" type="button" data-sample="turned" data-name="예시: 고개를 돌린 사람">
+                            <img src="/samples/turned.webp" width="1024" height="768" alt="" loading="lazy" decoding="async"><span>고개를 돌린 사람</span>
+                        </button>
+                        <button class="sample" type="button" data-sample="empty" data-name="예시: 비어 있는 의자">
+                            <img src="/samples/empty.webp" width="1024" height="768" alt="" loading="lazy" decoding="async"><span>비어 있는 의자</span>
+                        </button>
                     </div>
-                    <div id="progress-container" class="progress-container hidden">
-                        <progress class="progress-bar" id="progress-bar" aria-label="모델 로딩" value="0" max="100"></progress>
-                        <span id="progress-text" class="progress-text" aria-live="polite">준비 중...</span>
-                    </div>
-                    <div class="model-row model-cache-row">
-                        <span id="cache-info" class="cache-info">캐시 확인 중...</span>
-                        <button id="btn-clear-cache" class="btn btn-ghost-light btn-sm" type="button" disabled>캐시 삭제</button>
-                    </div>
-                </section>
+                </div>
             </section>
 
             <!-- 판정 결과 -->
@@ -195,11 +194,30 @@
 
                 <div id="current-status" class="verdict">
                     <p id="verdict-word" class="verdict-word">대기 중</p>
-                    <p id="current-description" class="status-description">모니터링을 시작하면 AI가 실시간으로 상태를 분석합니다.</p>
-                    <p class="verdict-meta">현재 상태 · <time id="status-time" class="status-time">--:--:--</time></p>
+                    <p id="current-description" class="status-description"></p>
+                    <p id="verdict-meta" class="verdict-meta"></p>
                 </div>
 
-                <div class="rate">
+                <div id="evidence" class="evidence hidden">
+                    <h3 class="history-title">판정 근거</h3>
+                    <dl id="evidence-list" class="evidence-list"></dl>
+                </div>
+
+                <p id="ledger" class="ledger hidden">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                    <span id="ledger-text"></span>
+                </p>
+
+                <div class="photo-results only-photo">
+                    <div class="history-head">
+                        <h3 class="history-title">사진 목록</h3>
+                        <button id="btn-clear-photos" class="btn btn-ghost btn-sm" type="button" disabled>목록 비우기</button>
+                    </div>
+                    <p class="session-note">최근 12장만 보여주며, 새로고침하면 사라집니다.</p>
+                    <ol id="photo-list" class="photo-list"></ol>
+                </div>
+
+                <div class="rate only-camera">
                     <div class="rate-head">
                         <span class="rate-label">집중률</span>
                         <span id="focus-rate-value" class="focus-rate-value">--%</span>
@@ -209,14 +227,14 @@
                     </div>
                 </div>
 
-                <dl class="tally-plate" aria-label="세션 집계">
+                <dl class="tally-plate only-camera" aria-label="세션 집계">
                     <div class="tally-row tally-focused"><dt><span class="tally-key" aria-hidden="true"></span>집중</dt><dd id="stat-focused">0</dd></div>
                     <div class="tally-row tally-distracted"><dt><span class="tally-key" aria-hidden="true"></span>산만</dt><dd id="stat-distracted">0</dd></div>
                     <div class="tally-row tally-absent"><dt><span class="tally-key" aria-hidden="true"></span>부재</dt><dd id="stat-absent">0</dd></div>
-                    <div class="tally-row tally-total"><dt>총 분석</dt><dd id="stat-total">0</dd></div>
+                    <div class="tally-row tally-total"><dt>전체</dt><dd id="stat-total">0</dd></div>
                 </dl>
 
-                <div class="steps">
+                <div class="steps only-camera">
                     <div class="steps-head">
                         <h3 class="history-title">최근 판정</h3>
                         <span class="steps-hint">오른쪽 끝이 가장 최근</span>
@@ -224,15 +242,36 @@
                     <ol id="step-row" class="step-row" aria-label="최근 20회 판정 흐름"></ol>
                 </div>
 
-                <div class="history">
+                <div class="history only-camera">
                     <div class="history-head">
                         <h3 class="history-title">분석 기록</h3>
                         <button id="btn-reset-session" class="btn btn-ghost btn-sm" type="button" disabled>세션 초기화</button>
                     </div>
                     <p id="session-note" class="session-note hidden"></p>
-                    <div id="history-list" class="history-list">
-                        <div class="history-empty">아직 분석 기록이 없습니다.</div>
+                    <div id="history-list" class="history-list" tabindex="0" role="region" aria-label="분석 기록 목록"></div>
+                </div>
+            </section>
+
+            <!-- 분석 모델: 안내 표지판 -->
+            <section class="guide-sign model-section" aria-labelledby="model-heading">
+                <h2 id="model-heading" class="guide-sign-title">
+                    분석 모델
+                    <span class="guide-sign-sub">처음 한 번 내려받아 이 브라우저에 저장합니다.</span>
+                </h2>
+                <div id="model-list" class="model-list" role="radiogroup" aria-labelledby="model-heading"></div>
+                <div class="model-foot">
+                    <div id="resolution-group" class="control-group">
+                        <label class="control-label" for="resolution-select">모델에 보여줄 크기</label>
+                        <select id="resolution-select" class="select">
+                            <option value="256">256px (빠름)</option>
+                            <option value="384" selected>384px (권장)</option>
+                            <option value="448">448px</option>
+                            <option value="512">512px (정밀)</option>
+                        </select>
                     </div>
+                    <button id="btn-load-model" class="btn btn-plate" type="button">모델 미리 준비</button>
+                    <span id="cache-info" class="cache-info"></span>
+                    <button id="btn-clear-cache" class="btn btn-ghost-light btn-sm" type="button" disabled>저장된 모델 삭제</button>
                 </div>
             </section>
         </main>

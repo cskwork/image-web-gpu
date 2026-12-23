@@ -8,9 +8,9 @@ The weights are 316 MB to 2.3 GB, split into ONNX graphs and external data files
 
 ## Decision
 
-In `src/vl-model.js`:
+In `src/model-cache.js` (split out of `src/vl-model.js` on 2026-12-23):
 
-- Files up to `LARGE_FILE_THRESHOLD` (2 GB on desktop, 50 MB on mobile) are streamed into one pre-allocated `ArrayBuffer` sized from `content-length`. The same buffer goes to ONNX Runtime and to IndexedDB, with the IndexedDB write left unawaited.
+- Files up to `LARGE_FILE_THRESHOLD` (2 GB on desktop, 50 MB on mobile) are streamed into one pre-allocated `ArrayBuffer` sized from `content-length`. The same buffer goes to ONNX Runtime and to IndexedDB, and the load waits for the IndexedDB write, so the "저장됨" (saved) label matches what is stored.
 - Larger files are streamed straight into OPFS through `createWritable()` and passed to ONNX Runtime as a blob URL. If OPFS is unavailable, the remote URL is passed instead, and ONNX Runtime fetches it itself.
 - Each entry stores its expected size, and incomplete entries are downloaded again (`be5a724`).
 

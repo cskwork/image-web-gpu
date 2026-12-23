@@ -1,10 +1,10 @@
 # AI Focus Monitor (WebGPU)
 
-A webcam demo that runs a vision-language model entirely in the browser on WebGPU and turns its one-word answer into a three-lamp signal: focused, distracted, or absent.
+A webcam and photo demo that runs vision models entirely in the browser and turns what it sees into a three-lamp signal: focused, distracted, or absent. The default model reads face landmarks. On desktop, a vision-language model can answer short yes/no questions instead.
 
 **Live demo:** https://image-web-gpu.vercel.app
 
-> The live deployment, checked on 2026-10-28, shows a later revision titled "로컬 비전 신호등" ("local vision signal"). That copy says the app does not measure focus. Its source is not on `main` yet. This README describes the code on `main`.
+No camera or no WebGPU? The photo mode and the 3.8 MB face model work without either.
 
 ## Problem
 
@@ -14,42 +14,46 @@ Most webcam AI demos upload frames to a server. This app downloads the model wei
 
 ```mermaid
 flowchart LR
-    cam["webcam.js<br/>getUserMedia 1280x720"] --> app["app.js<br/>orchestrator, device routing"]
-    app -->|desktop| cap["captureFrame()<br/>256-512 px JPEG"]
-    cap --> infer["infer.js / webgpu-inference.js<br/>engine singleton"]
-    infer --> vlm["vl-model.js<br/>3 ONNX sessions + greedy decode"]
-    vlm --> proc["vl-processor.js<br/>resize, 16 px patches, normalise"]
-    vlm --> ort["onnxruntime-web<br/>providers: webgpu then wasm"]
-    vlm --> tok["@huggingface/transformers<br/>tokenizer only"]
-    hf[("Hugging Face<br/>ONNX weights")] -->|fetch once| cache[("IndexedDB / OPFS cache")]
+    cam["webcam.js<br/>camera"] --> app["app.js<br/>flow control"]
+    photo["photo-source.js<br/>files, drop, paste, samples"] --> app
+    app -->|"same five functions"| face["face-detector.js<br/>MediaPipe Face Landmarker"]
+    app -->|"same five functions"| infer["infer.js<br/>LFM2-VL on ONNX Runtime"]
+    face --> rules["face-rules.js<br/>angles and eye scores"]
+    infer --> q["focus-analyzer.js<br/>short yes/no questions"]
+    infer --> vlm["vl-model.js, vl-processor.js"]
+    rules --> verdict["verdict<br/>status, reason, evidence"]
+    q --> verdict
+    verdict --> views["views/*"]
+    verdict --> store[("session-store.js<br/>localStorage, camera only")]
+    hf[("Hugging Face,<br/>Google Storage")] -->|fetch once| cache[("model-cache.js<br/>IndexedDB / OPFS")]
+    cache --> face
     cache --> vlm
-    vlm -->|"one-word answer"| fa["focus-analyzer.js<br/>classifyFocus()"]
-    app -->|mobile| face["face-detector.js<br/>MediaPipe Face Landmarker"]
-    fa --> verdict["signal head, tally, history"]
-    face --> verdict
-    verdict --> store[("session-store.js<br/>localStorage")]
 ```
 
-On desktop, the app captures one frame, runs the model, classifies the answer, and then captures the next frame. On mobile, MediaPipe runs on every animation frame and the history logs one verdict every 3 seconds. More detail is in [docs/architecture.md](docs/architecture.md).
+The input (camera or photo) and the model (face landmarks or vision model) are independent choices. Both engines export `isReady`, `prepare`, `analyzePhoto`, `startLive`, and `stopLive`, and both return the same verdict shape, so `app.js` has no model-specific branches in its flow. More detail is in [docs/architecture.md](docs/architecture.md).
 
 ## Key technical decisions
 
+- **Verdicts show their evidence.** The face path lists each measured value next to its limit. The vision path shows the model's answer to each question.
+- **Yes/no questions instead of one three-way question.** The 450M model answered "focused" even for an empty chair when it had to pick one word out of three. See [ADR 0004](docs/adr/0004-yes-no-questions-instead-of-one-word.md).
+- **The "nothing is sent" claim can be checked.** `src/network-ledger.js` counts requests to other origins from the moment analysis starts and shows the result. The Content Security Policy limits the page to its own origin and the two model hosts.
+- **`npm run preview` serves the production headers.** `vite.config.js` reads them from `vercel.json`. The CSP had blocked every vision-model download on the live site, because Hugging Face redirects large files to `*.hf.co` hosts that were not listed. A unit test now checks the CSP against the model registry.
 - **A custom ONNX Runtime runner instead of a Transformers.js pipeline.** `src/vl-model.js` loads three separate sessions (token embeddings, vision encoder, decoder) and runs the decode loop by hand with conv-state and KV caches. `src/vl-processor.js` ports the LFM2-VL Python image processor. Transformers.js is used only for the tokenizer. One per-model `arch` entry in `src/config.js` covers both the 450M and 1.6B file layouts.
-- **Weight caching depends on file size.** In `src/vl-model.js`, files that fit in memory are streamed into one pre-allocated buffer and stored in IndexedDB. The Cache API was dropped because large writes failed on Safari (commit `3fb8ac5`). On mobile, files over 50 MB are streamed into OPFS and handed to ONNX Runtime as a blob URL. If OPFS is unavailable, the runtime gets the remote URL directly. See [ADR 0002](docs/adr/0002-size-based-weight-caching.md).
-- **Mobile uses face landmarks, not a VLM.** LFM2-VL-450M and then SmolVLM-256M both crashed mobile browsers on memory (commits `175426d`, `ab56c58`). Phones now run MediaPipe Face Landmarker, a model of about 3.6 MB, with rule-based head-pose, eye-closure, and gaze checks in `src/face-detector.js`. See [ADR 0001](docs/adr/0001-mobile-face-landmarks-instead-of-vlm.md).
-- **WebGPU with a WASM fallback.** Sessions are created with `executionProviders: ['webgpu', 'wasm']` (`src/vl-model.js`). The UI probes `navigator.gpu.requestAdapter()` and shows a "CPU 모드 (느림)" badge when WebGPU is missing (`src/app.js`). WASM threads are pinned to 1 because worker threads failed on a `document` access error (commit `b87f0ac`).
-- **The heavy runtimes load on demand.** `infer.js` and `face-detector.js` are loaded with dynamic `import()` from `src/app.js`. The entry chunk in the CI build of this branch (2026-10-28) was 16.38 kB. The `infer` chunk was 1,294 kB, plus the ONNX Runtime `.wasm` files.
+- **Weight caching depends on file size.** In `src/model-cache.js`, files that fit in memory are streamed into one pre-allocated buffer and stored in IndexedDB. The Cache API was dropped because large writes failed on Safari (commit `3fb8ac5`). Files over the limit (2 GB on desktop, 50 MB on mobile) are streamed into OPFS and handed to ONNX Runtime as a blob URL. If OPFS is unavailable, the runtime gets the remote URL directly. See [ADR 0002](docs/adr/0002-size-based-weight-caching.md).
+- **Face landmarks are the default, and the only model on phones.** LFM2-VL-450M and then SmolVLM-256M both crashed mobile browsers on memory (commits `175426d`, `ab56c58`). MediaPipe Face Landmarker is about 3.8 MB, needs no WebGPU, and gives a first verdict within seconds. The rules for head pose, closed eyes, and gaze are in `src/face-rules.js`. See [ADR 0001](docs/adr/0001-mobile-face-landmarks-instead-of-vlm.md).
+- **WebGPU with a WASM fallback.** Sessions are created with `executionProviders: ['webgpu', 'wasm']` (`src/vl-model.js`). The UI probes `navigator.gpu.requestAdapter()`, shows a "WebGPU 없음" badge when it is missing, and warns next to each vision model that it will be very slow. WASM threads are pinned to 1 because worker threads failed on a `document` access error (commit `b87f0ac`).
+- **The heavy runtimes load on demand.** `infer.js` and `face-detector.js` are loaded with dynamic `import()` from `src/app.js`. The entry chunk is about 31 kB (13 kB gzipped, build of 2026-12-23). The MediaPipe WASM is served from the app's own origin, at the version pinned in `package-lock.json`.
 
 ## Models
 
 | Path | Model | Download | Source |
 |------|-------|----------|--------|
-| Desktop (default) | LFM2-VL-450M, Q4F16 | ~316 MB | `onnx-community/LFM2-VL-450M-ONNX` |
+| Desktop | LFM2-VL-450M, Q4F16 | ~316 MB | `onnx-community/LFM2-VL-450M-ONNX` |
 | Desktop | LFM2.5-VL-1.6B, Q4 decoder and Q4 vision encoder | ~1.8 GB | `LiquidAI/LFM2.5-VL-1.6B-ONNX` |
 | Desktop | LFM2.5-VL-1.6B, Q4 decoder and FP16 vision encoder | ~2.3 GB | `LiquidAI/LFM2.5-VL-1.6B-ONNX` |
-| Mobile | MediaPipe Face Landmarker, float16 | ~3.6 MB | Google Storage |
+| All devices (default) | MediaPipe Face Landmarker, float16 | ~3.8 MB | Google Storage, version 1 |
 
-Sizes are the labels from `src/config.js`. The app asks the VLM for one word ("focused", "distracted", or "absent") and decodes greedily, with at most 128 new tokens.
+Sizes are the labels from `src/config.js`. The face path also downloads its WASM runtime (11.5 MB, about 3.4 MB compressed) and the vision path downloads the ONNX Runtime WASM (25 MB, about 5.8 MB compressed).
 
 ## Run locally
 
@@ -60,18 +64,22 @@ npm ci
 npm run dev        # http://localhost:3000, served with COOP/COEP headers
 npm test           # node:test unit tests
 npm run build      # production bundle in dist/
-npm run preview
+npm run preview    # serves dist/ with the production headers from vercel.json
 ```
 
-Set `VITE_DEFAULT_MODEL` to one of the model IDs in `src/config.js` to change the default model.
+Set `VITE_DEFAULT_MODEL` to one of the model IDs in `src/config.js` to change the default model. A visitor's own choice is saved in `localStorage` and wins over it.
 
 ## Testing
 
-`npm test` (Node's built-in `node --test`) on 2026-10-28 with Node 22.19.0: **18 passed, 0 failed, 0 skipped**, in 3 files.
+`npm test` (Node's built-in `node --test`) on 2026-12-23 with Node 22.22.3: **47 passed, 0 failed, 0 skipped**, in 7 files.
 
 | File | What it covers |
 |------|----------------|
-| `tests/focus-analyzer.test.js` | Post-processing: mapping the model's text answer to a verdict, including quoted or markdown one-word answers |
+| `tests/face-rules.test.js` | Limits, still photos, blinks, held changes, a clean start for each run, and reading the MediaPipe result |
+| `tests/focus-analyzer.test.js` | Reading yes/no answers and mapping them to a verdict |
+| `tests/config.test.js` | Model choice per device, published file names, and the production CSP against every model host |
+| `tests/helpers.test.js` | Download progress, photo file checks, the request counter, and error messages |
+| `tests/app-photos.test.js` | The page flow in `app.js` with a stub DOM and engine: photos added while a model is prepared, cancelled, or fails, the way from a camera error to photos, the place of the notice, and the rule that keeps a long file name inside its column |
 | `tests/vl-processor.test.js` | Pre-processing: smart resize, the 64-256 image-token budget, the tile grid, patch normalisation to [-1, 1], and the padding mask |
 | `tests/session-store.test.js` | The session tally, the 20-entry history, and corrupt-storage handling |
 
@@ -81,15 +89,14 @@ Not covered by automated tests: WebGPU sessions, model download and caching, the
 
 ## Limitations and next steps
 
-- The verdict is a heuristic: a one-word model answer, or face-landmark rules on mobile. Its accuracy has not been measured. The two paths use different methods, so their verdicts are not comparable.
-- `src/smolvlm.js` is no longer imported anywhere. It is left over from the SmolVLM mobile experiment (commit `ab56c58`).
-- `src/face-detector.js` loads the MediaPipe WASM from `@mediapipe/tasks-vision@latest` and the model from a `latest` path. The JS package is pinned to `^0.10.33`, so a future upstream release could drift out of step with it.
+- The verdict is a heuristic: short model answers, or face-landmark rules. Its accuracy has not been measured. The two paths use different methods, so their verdicts are not comparable.
+- "Focused" only means that open eyes face the screen. The app cannot tell whether someone is concentrating.
 - The production build contains two ONNX Runtime WebGPU `.wasm` files (21.6 MB and 25.0 MB): one from `onnxruntime-web` 1.24.3, which runs the model, and one from the `onnxruntime-web` 1.22.0-dev build nested under `@huggingface/transformers` 3.8.1, which is used only for the tokenizer. Removing the duplicate would save about 21.6 MB of deploy size.
 - Mobile detection uses the user-agent string and screen width, so tablets with large screens get the desktop VLM path.
 
 ## Privacy
 
-Frames are processed on the device and are not sent to any server. Model weights are downloaded from Hugging Face (VLM) or Google Storage (MediaPipe), and the MediaPipe WASM comes from jsDelivr. All of them are cached by the browser. The app has no backend and no analytics.
+Frames are processed on the device and are not sent to any server. Model weights are downloaded from Hugging Face (VLM) or Google Storage (MediaPipe), and both are stored in the browser until the visitor deletes them. Photos stay in page memory and are gone after a reload. The camera session keeps its counts and last 20 verdicts in `localStorage`, without images. The app has no backend and no analytics.
 
 ## License
 

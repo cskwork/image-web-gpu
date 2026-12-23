@@ -1,45 +1,40 @@
 /**
- * AI 근무 집중도 모니터 - 메인 애플리케이션
+ * AI 근무 집중도 모니터 - 화면 흐름 제어
  *
- * 무거운 AI 런타임(ONNX Runtime, Transformers.js, MediaPipe)은 모델을 로드할 때
- * 동적 import로 불러온다. 랜딩과 앱 셸은 가벼운 번들만으로 즉시 뜬다.
+ * 입력(카메라 · 사진)과 분석 모델(얼굴 감지 · 비전 언어 모델)을 연결한다.
+ * 무거운 AI 런타임은 모델을 준비할 때 동적 import로 불러온다.
  */
 
-import { getAvailableModels, getConfig } from './config.js';
-import { startWebcam, stopWebcam, captureFrame, isActive } from './webcam.js';
-import { classifyFocus, getFocusDisplayInfo, FocusStatus } from './focus-analyzer.js';
-import {
-  HISTORY_LIMIT,
-  createSession,
-  recordVerdict,
-  focusRate,
-  loadSession,
-  saveSession,
-  clearSession,
-} from './session-store.js';
+import { chooseModelId, FACE_MODEL_ID, getAvailableModels, getModelConfig, requiredUrls } from './config.js';
+import { analysisErrorMessage, cameraErrorMessage, modelErrorMessage } from './error-messages.js';
+import { STATUS_LABELS } from './focus-analyzer.js';
+import { cachedUrls, clearModelCache, getCacheInfo } from './model-cache.js';
+import { createNetworkLedger } from './network-ledger.js';
+import { decodePhoto, MAX_PHOTOS, rejectionMessage, sortPhotoFiles } from './photo-source.js';
+import { clearSession, createSession, loadSession, recordVerdict, saveSession } from './session-store.js';
+import { startWebcam, stopWebcam } from './webcam.js';
+import { $ } from './views/dom.js';
+import { hidePreparation, renderModelList, renderPreparation, setBadge } from './views/model-view.js';
+import { createThumbnail, drawPhoto, renderPhotoList } from './views/photo-view.js';
+import { renderSession, renderSessionNote } from './views/session-view.js';
+import { drawFaceBox, setAnalyzing, setSignal } from './views/signal-view.js';
+import { renderVerdict, resetVerdict } from './views/verdict-view.js';
 
-// ========================================
-// 상태
-// ========================================
-
-const IS_MOBILE_DEVICE =
+const IS_MOBILE =
   /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
   (navigator.maxTouchPoints > 0 && screen.width < 1024);
 
-const APP_TITLE = 'AI 근무 집중도 모니터';
-const ANALYSIS_RETRY_MS = 1500;
+const MODEL_STORAGE_KEY = 'focus-monitor:model:v1';
+const FACE_LOG_INTERVAL_MS = 3000; // 얼굴 감지는 초당 여러 번 판정하므로 기록은 3초마다 남긴다
+const FACE_RENDER_INTERVAL_MS = 200;
+const MAX_CONSECUTIVE_ERRORS = 3;
 
-let monitoring = false;
-let captureLoopRunning = false;
-let session = createSession();
-let signalState = 'idle';
-
-// 지연 로드되는 AI 엔진 모듈
-let inferModule = null;
-let faceModule = null;
-
-const loadInfer = async () => (inferModule ??= await import('./infer.js'));
-const loadFace = async () => (faceModule ??= await import('./face-detector.js'));
+// 두 엔진은 isReady / prepare / analyzePhoto / startLive / stopLive를 똑같이 제공한다
+const ENGINE_LOADERS = {
+  face: () => import('./face-detector.js'),
+  vlm: () => import('./infer.js'),
+};
+const engines = {};
 
 const storage = (() => {
   try {
@@ -49,599 +44,600 @@ const storage = (() => {
   }
 })();
 
+const models = getAvailableModels({ isMobile: IS_MOBILE });
+
+const state = {
+  source: null, // 'camera' | 'photo' | null(첫 화면)
+  phase: 'idle', // 'idle' | 'preparing' | 'opening' | 'live' | 'judging'
+  modelId: chooseModelId({ isMobile: IS_MOBILE, saved: readSavedModel() }),
+  cachedIds: new Set(), // 모든 파일이 저장된 모델
+  hasCachedFiles: false,
+  hasWebGPU: false,
+  session: createSession(),
+  photos: [], // 최근 것이 앞에 온다
+  photo: null, // 화면에 보이는 사진
+  queue: [], // 분석을 기다리는 사진
+};
+
+let preparation = null; // 모델 준비를 취소하는 AbortController
+let cameraRun = null; // 카메라를 켤 때마다 새 값. 늦게 끝난 이전 실행을 구별한다
+let noticeAction = null;
+
+const selectedModel = () => getModelConfig(state.modelId);
+const engineOf = (model) => engines[model.kind];
+const isModelReady = () => Boolean(engineOf(selectedModel())?.isReady(state.modelId));
+const getResolution = () => Number.parseInt($('resolution-select').value, 10);
+
+const ledger = createNetworkLedger((hosts) => {
+  $('ledger').classList.remove('hidden');
+  $('ledger').classList.toggle('has-requests', hosts.length > 0);
+  $('ledger-text').textContent = hosts.length === 0
+    ? '분석을 시작한 뒤 다른 서버로 보낸 요청이 없습니다.'
+    : `분석을 시작한 뒤 다른 서버로 보낸 요청: ${hosts.length}건 (${[...new Set(hosts)].join(', ')})`;
+});
+
 // ========================================
-// DOM 요소
+// 화면 전환 (첫 화면 / #camera / #photo)
 // ========================================
 
-const $ = (id) => document.getElementById(id);
+function applyRoute({ moveFocus = true } = {}) {
+  const requested = location.hash.slice(1);
+  const source = ['camera', 'photo'].includes(requested) ? requested : null;
+  if (source === state.source) return;
 
-// ========================================
-// 랜딩 화면
-// ========================================
+  const cameFromLanding = state.source === null;
+  leaveSource();
+  state.source = source;
+  $('landing').classList.toggle('hidden', source !== null);
+  $('app').classList.toggle('hidden', source === null);
+  if (source === null) return;
 
-function initLanding() {
-  $('landing-enter-btn').addEventListener('click', () => {
-    $('landing').classList.add('hidden');
-    $('app').classList.remove('hidden');
+  $('app').dataset.source = source;
+  for (const name of ['camera', 'photo']) {
+    if (name === source) $(`source-${name}`).setAttribute('aria-current', 'page');
+    else $(`source-${name}`).removeAttribute('aria-current');
+  }
+  renderSession(state.session);
+  if (source === 'photo') showPhoto(state.photo);
+  else showCameraIdle();
+  renderControls();
+
+  if (cameFromLanding) {
     window.scrollTo(0, 0);
-    $('btn-load-model').focus({ preventScroll: true });
-    refreshCacheInfo();
-  });
+    if (moveFocus) $(source === 'camera' ? 'btn-start' : 'btn-pick').focus({ preventScroll: true });
+    refreshCache();
+  }
+}
+
+/** 이전 화면에서 진행하던 일을 모두 멈춘다 */
+function leaveSource() {
+  hideNotice();
+  state.queue = [];
+  cancelPreparation();
+  stopCamera();
+  setSignal(null);
+  $('ledger').classList.add('hidden');
 }
 
 // ========================================
-// 안내 메시지 (alert 대신 화면 안에서 표시)
+// 안내 메시지
 // ========================================
 
-function showNotice(message, { error = false } = {}) {
-  const box = $('app-notice');
+function showNotice(message, { error = false, action = null } = {}) {
   $('app-notice-text').textContent = message;
-  box.classList.toggle('is-error', error);
-  box.classList.remove('hidden');
+  $('app-notice').classList.toggle('is-error', error);
+  $('app-notice').classList.remove('hidden');
+  $('app-notice-action').classList.toggle('hidden', !action);
+  $('app-notice-action').textContent = action?.label ?? '';
+  noticeAction = action?.run ?? null;
+  $('app-notice').scrollIntoView({ block: 'nearest' }); // 이미 다 보이면 화면은 움직이지 않는다
 }
 
 function hideNotice() {
   $('app-notice').classList.add('hidden');
 }
 
-function cameraErrorMessage(err) {
-  switch (err?.name) {
-    case 'NotAllowedError':
-    case 'SecurityError':
-      return '카메라 권한이 거부되었습니다. 주소창의 카메라 아이콘에서 권한을 허용한 뒤 다시 시작하세요.';
-    case 'NotFoundError':
-    case 'OverconstrainedError':
-      return '연결된 카메라를 찾을 수 없습니다. 웹캠 연결을 확인한 뒤 다시 시작하세요.';
-    case 'NotReadableError':
-    case 'AbortError':
-      return '다른 앱이 카메라를 사용 중입니다. 화상회의 앱 등을 종료한 뒤 다시 시작하세요.';
-    default:
-      if (!navigator.mediaDevices?.getUserMedia) {
-        return '이 브라우저는 카메라 접근을 지원하지 않습니다. 최신 Chrome 또는 Edge에서 열어주세요.';
-      }
-      return '웹캠에 접근할 수 없습니다. 권한과 연결 상태를 확인해주세요.';
-  }
+const announce = (text) => { $('live-announcer').textContent = text; };
+
+// ========================================
+// 조작부
+// ========================================
+
+function setPhase(phase) {
+  state.phase = phase;
+  renderControls();
+}
+
+function renderControls() {
+  const { phase } = state;
+  const busy = phase !== 'idle';
+  const model = selectedModel();
+
+  $('btn-start').classList.toggle('active', phase === 'live');
+  $('btn-start').disabled = phase === 'preparing' || phase === 'judging';
+  $('btn-start-label').textContent =
+    { live: '카메라 끄기', preparing: '모델 준비 중', opening: '카메라 열기 취소' }[phase] ?? '카메라 시작';
+
+  $('btn-pick').disabled = busy;
+  $('btn-reanalyze').disabled = busy;
+  $('btn-clear-photos').disabled = state.photos.length === 0;
+  for (const button of document.querySelectorAll('.sample')) button.disabled = busy;
+
+  const locked = phase === 'preparing' || phase === 'opening' || phase === 'judging';
+  renderModelList(models, {
+    selectedId: state.modelId, cachedIds: state.cachedIds, hasWebGPU: state.hasWebGPU, disabled: locked,
+  }, selectModel);
+  $('resolution-group').classList.toggle('hidden', model.kind !== 'vlm');
+  $('btn-load-model').disabled = locked || isModelReady();
+  $('btn-load-model').textContent = isModelReady() ? '준비 완료' : '모델 미리 준비';
+  $('btn-clear-cache').disabled = locked || !state.hasCachedFiles;
+
+  if (phase === 'preparing') setBadge('model-badge', '모델 준비 중');
+  else if (isModelReady()) setBadge('model-badge', `${model.label} 준비됨`, 'success');
+  else setBadge('model-badge', `${model.label} 준비 전`);
+  $('cost-note').textContent = costNote(model);
+}
+
+function costNote(model) {
+  if (isModelReady()) return `분석 모델: ${model.label}`;
+  if (state.cachedIds.has(model.id)) return `분석 모델: ${model.label}. 이 브라우저에 저장된 파일을 사용합니다.`;
+  return `분석 모델: ${model.label}. 시작하면 모델 파일(${model.size})과 실행 파일을 내려받습니다.`;
+}
+
+/** 누른 버튼이 작업 중에 비활성화되면 키보드 초점이 사라지므로, 끝난 뒤 돌려준다 */
+function returnFocus(opener) {
+  const current = document.activeElement;
+  if (current === document.body || current === $('btn-cancel-load')) opener?.focus({ preventScroll: true });
 }
 
 // ========================================
-// WebGPU 확인
+// 분석 모델
 // ========================================
 
-async function checkWebGPU() {
-  const badge = $('webgpu-badge');
-  const setCpu = () => {
-    badge.textContent = 'CPU 모드 (느림)';
-    badge.className = 'badge badge-neutral';
-    return false;
-  };
-
-  if (!navigator.gpu) return setCpu();
-
+function readSavedModel() {
   try {
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) return setCpu();
-    const info = adapter.info || {};
-    const desc = info.description || info.vendor || 'GPU';
-    badge.textContent = `GPU: ${desc}`;
-    badge.className = 'badge badge-success';
-    return true;
+    return storage?.getItem(MODEL_STORAGE_KEY) ?? null;
   } catch {
-    return setCpu();
+    return null;
   }
 }
 
-// ========================================
-// 모델 관리
-// ========================================
-
-function populateModels() {
-  const select = $('model-select');
-  const models = getAvailableModels();
-  const config = getConfig();
-  select.replaceChildren();
-  models.forEach((model) => {
-    const opt = document.createElement('option');
-    opt.value = model.id;
-    opt.textContent = `${model.label} (${model.size})`;
-    if (model.id === config.defaultModel) opt.selected = true;
-    select.appendChild(opt);
-  });
+function selectModel(modelId) {
+  if (state.phase === 'live') stopCamera();
+  state.modelId = modelId;
+  try {
+    storage?.setItem(MODEL_STORAGE_KEY, modelId);
+  } catch {
+    /* 저장할 수 없어도 이번 방문에는 선택이 유지된다 */
+  }
+  hideNotice();
+  renderControls();
 }
 
-function isEngineReady() {
-  return IS_MOBILE_DEVICE
-    ? Boolean(faceModule?.isFaceDetectorReady())
-    : Boolean(inferModule?.isModelLoaded());
+/** 비전 모델이 실패했을 때 안내에 붙이는 버튼 */
+const faceFallback = (model) =>
+  (model.kind === 'vlm' ? { label: '얼굴 감지로 바꾸기', run: () => selectModel(FACE_MODEL_ID) } : null);
+
+/**
+ * 선택한 모델을 쓸 수 있게 한다. 끝나면 이전 단계로 되돌리지 않고 idle로 둔다.
+ * @returns {Promise<object|null>} 준비된 엔진. 취소했거나 실패하면 null
+ */
+async function prepareModel() {
+  const model = selectedModel();
+  if (isModelReady()) return engineOf(model);
+
+  const controller = (preparation = new AbortController());
+  const opener = document.activeElement;
+  setPhase('preparing');
+  const onProgress = (progress) => {
+    if (!controller.signal.aborted) renderPreparation(model.label, progress);
+  };
+  onProgress({ status: 'preparing' });
+  $('btn-cancel-load').focus({ preventScroll: true });
+  try {
+    engines[model.kind] ??= await ENGINE_LOADERS[model.kind]();
+    controller.signal.throwIfAborted();
+    await engines[model.kind].prepare(model.id, { onProgress, signal: controller.signal });
+    return controller.signal.aborted ? null : engines[model.kind];
+  } catch (err) {
+    if (controller.signal.aborted) return null;
+    console.error('모델 준비 실패:', err);
+    state.queue = []; // 저절로 다시 내려받지 않는다. 사진은 목록에 남아 다시 분석할 수 있다
+    const isVision = model.kind === 'vlm';
+    showNotice(modelErrorMessage(err, { online: navigator.onLine, isVision }), {
+      error: true,
+      action: faceFallback(model),
+    });
+    return null;
+  } finally {
+    preparation = null;
+    setPhase('idle');
+    returnFocus(opener);
+    hidePreparation();
+    refreshCache();
+  }
+}
+
+function cancelPreparation() {
+  if (!preparation) return;
+  state.queue = []; // 취소가 끝나기 전에 새로 추가한 사진만 이어서 분석한다
+  preparation.abort();
+  $('prep-title').textContent = '모델 준비를 취소하고 있습니다';
 }
 
 async function handleLoadModel() {
-  const loadBtn = $('btn-load-model');
-  const progressContainer = $('progress-container');
-  const progressBar = $('progress-bar');
-  const progressText = $('progress-text');
-  const modelBadge = $('model-badge');
-
-  const setProgress = (pct) => {
-    const clamped = Math.max(0, Math.min(100, pct));
-    progressBar.value = clamped;
-  };
-
-  loadBtn.disabled = true;
   hideNotice();
-  progressContainer.classList.remove('hidden');
-  setProgress(0);
-  progressText.textContent = 'AI 엔진 준비 중...';
-  modelBadge.textContent = '로딩 중...';
-  modelBadge.className = 'badge badge-neutral';
-
-  if (monitoring) await toggleMonitoring();
-
-  const onProgress = (progress) => {
-    if (progress.status === 'loading') {
-      setProgress(Math.round(progress.progress || 0));
-      progressText.textContent = progress.file ? `다운로드: ${progress.file}` : '모델 로딩 중...';
-    } else if (progress.status === 'done') {
-      setProgress(100);
-    }
-  };
-
-  try {
-    if (IS_MOBILE_DEVICE) {
-      // 모바일: MediaPipe Face Landmarker (3.6MB, 실시간 30FPS)
-      const face = await loadFace();
-      await face.initFaceDetector($('face-overlay-canvas'), onFaceStatus, onProgress);
-    } else {
-      // 데스크톱: LFM2-VL (선택된 모델)
-      const modelId = $('model-select').value;
-      if (!modelId) return;
-      const infer = await loadInfer();
-      infer.clearImageCache();
-      await infer.loadModel(modelId, { progressCallback: onProgress });
-    }
-
-    progressContainer.classList.add('hidden');
-    modelBadge.textContent = 'AI 모델 준비 완료';
-    modelBadge.className = 'badge badge-success';
-    $('btn-start').disabled = false;
-    $('btn-start').querySelector('span').textContent = '모니터링 시작';
-    $('camera-idle-text').textContent = '카메라 꺼짐 — 모니터링 시작을 누르면 카메라가 켜집니다.';
-    await refreshCacheInfo();
-  } catch (err) {
-    console.error('모델 로딩 실패:', err);
-    setProgress(0);
-    modelBadge.textContent = '로드 실패';
-    modelBadge.className = 'badge badge-error';
-    progressText.textContent = `오류: ${err?.message || err}`;
-    showNotice('모델을 불러오지 못했습니다. 네트워크 연결을 확인하고 다시 시도하세요. 계속 실패하면 캐시를 삭제한 뒤 더 작은 모델을 선택해보세요.', { error: true });
-  } finally {
-    loadBtn.disabled = false;
-  }
+  await prepareModel();
+  analyzePhotos([]); // 준비하거나 취소하는 동안 추가된 사진을 이어서 처리한다
 }
 
-async function refreshCacheInfo() {
-  const el = $('cache-info');
-  const btn = $('btn-clear-cache');
-  let info = null;
-  try {
-    info = await (await loadInfer()).getCacheInfo();
-  } catch (err) {
-    console.warn('캐시 정보 조회 실패:', err);
-  }
-  if (info && info.used > 1024 * 1024) {
-    const mb = info.used / 1024 / 1024;
-    el.textContent = mb >= 1000 ? `${(mb / 1024).toFixed(1)} GB 캐시됨` : `${mb.toFixed(0)} MB 캐시됨`;
-    btn.disabled = false;
-  } else {
-    el.textContent = '캐시 없음';
-    btn.disabled = true;
-  }
+async function refreshCache() {
+  const [urls, info] = await Promise.all([cachedUrls(), getCacheInfo()]);
+  state.cachedIds = new Set(models.filter((m) => requiredUrls(m).every((url) => urls.has(url))).map((m) => m.id));
+  const mb = (info?.used ?? 0) / 1e6;
+  state.hasCachedFiles = urls.size > 0;
+  $('cache-info').textContent = !state.hasCachedFiles
+    ? '저장된 모델이 없습니다.'
+    : `${mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb.toFixed(0)} MB`} 사용 중`;
+  renderControls();
 }
 
 async function handleClearCache() {
-  if (!confirm('다운로드된 모델 파일을 삭제하시겠습니까?\n다음 사용 시 다시 다운로드됩니다.')) return;
-  await (await loadInfer()).clearModelCache();
-  await refreshCacheInfo();
+  if (!confirm('이 브라우저에 저장된 모델 파일을 삭제할까요?\n다음에 사용할 때 다시 내려받습니다.')) return;
+  await clearModelCache();
+  await refreshCache();
+}
+
+async function checkWebGPU() {
+  try {
+    const adapter = await navigator.gpu?.requestAdapter();
+    state.hasWebGPU = Boolean(adapter);
+    const name = adapter?.info?.description || adapter?.info?.vendor;
+    if (adapter) setBadge('webgpu-badge', name ? `WebGPU: ${name}` : 'WebGPU 사용 가능', 'success');
+  } catch {
+    state.hasWebGPU = false;
+  }
+  if (!state.hasWebGPU) setBadge('webgpu-badge', 'WebGPU 없음');
+  renderControls();
 }
 
 // ========================================
-// 모니터링 (웹캠 + 추론)
+// 카메라
 // ========================================
 
-function setStartButton(active) {
-  const btn = $('btn-start');
-  btn.classList.toggle('active', active);
-  btn.querySelector('span').textContent = active ? '모니터링 중지' : '모니터링 시작';
-  const svg = btn.querySelector('svg');
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-  if (active) {
-    const r1 = document.createElementNS(SVG_NS, 'rect');
-    r1.setAttribute('x', '6'); r1.setAttribute('y', '5'); r1.setAttribute('width', '4'); r1.setAttribute('height', '14'); r1.setAttribute('rx', '1');
-    const r2 = document.createElementNS(SVG_NS, 'rect');
-    r2.setAttribute('x', '14'); r2.setAttribute('y', '5'); r2.setAttribute('width', '4'); r2.setAttribute('height', '14'); r2.setAttribute('rx', '1');
-    svg.replaceChildren(r1, r2);
-  } else {
-    const poly = document.createElementNS(SVG_NS, 'polygon');
-    poly.setAttribute('points', '6,4 20,12 6,20');
-    svg.replaceChildren(poly);
-  }
+function showCameraIdle() {
+  $('video-wrapper').dataset.view = 'idle';
+  $('camera-idle-text').textContent = '카메라가 꺼져 있습니다. 시작하면 브라우저가 카메라 권한을 묻습니다.';
+  resetVerdict('대기 중', '카메라를 시작하면 현재 상태를 계속 판정합니다.');
 }
 
-async function toggleMonitoring() {
-  if (monitoring) {
-    // 중지
-    monitoring = false;
-    faceModule?.stopDetection();
-    stopWebcam();
-    $('video-wrapper').dataset.camera = 'off';
-    setStartButton(false);
-    updateFocusOverlay('idle');
-    setSignal('idle');
-    return;
-  }
+/** 카메라를 쓸 수 없을 때 안내에 붙이는 버튼 */
+const photoFallback = { label: '사진으로 분석', run: showPhotoSource };
 
-  // 시작
-  if (!isEngineReady()) {
-    showNotice('먼저 아래 "AI 모델 준비"에서 모델을 로드해주세요.');
-    $('btn-load-model').focus();
-    return;
-  }
+function showPhotoSource() {
+  location.hash = '#photo';
+  applyRoute(); // hashchange를 기다리지 않고 화면을 바꿔야 사라진 버튼의 초점을 옮길 수 있다
+  $('btn-pick').focus();
+}
 
+async function startCamera() {
+  if (state.phase !== 'idle') return;
   hideNotice();
-  const btn = $('btn-start');
-  btn.disabled = true;
-  try {
-    const video = $('webcam-video');
-    await startWebcam(video);
-    monitoring = true;
-    $('video-wrapper').dataset.camera = 'on';
-    setStartButton(true);
-
-    if (IS_MOBILE_DEVICE) {
-      // 모바일: MediaPipe 실시간 감지 (requestAnimationFrame 루프)
-      faceModule.startDetection(video);
-    } else {
-      // 데스크톱: VLM 추론 루프
-      updateFocusOverlay('analyzing');
-      captureLoop();
-    }
-  } catch (err) {
-    console.error('웹캠 시작 실패:', err);
-    stopWebcam();
-    showNotice(cameraErrorMessage(err), { error: true });
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-async function captureLoop() {
-  if (captureLoopRunning) return;
-  captureLoopRunning = true;
-
-  while (monitoring && isActive()) {
-    const ok = await analyzeFrame();
-    // 연속 오류 시 CPU/GPU를 태우지 않도록 잠시 대기
-    if (!ok && monitoring) await new Promise((r) => setTimeout(r, ANALYSIS_RETRY_MS));
+  const run = (cameraRun = {});
+  const engine = await prepareModel();
+  if (!engine || cameraRun !== run) {
+    analyzePhotos([]); // 취소가 끝나기 전에 사진 화면에서 추가된 사진을 처리한다
+    return;
   }
 
-  captureLoopRunning = false;
-}
-
-/** @returns {Promise<boolean>} 분석 성공 여부 */
-async function analyzeFrame() {
-  if (!monitoring || !inferModule) return false;
-
-  const resolution = parseInt($('resolution-select').value, 10);
-  const maxTokens = 128;
-
-  const dataURL = captureFrame(resolution);
-  if (!dataURL) return false;
-
-  // 캡처 플래시
-  const flash = $('capture-flash');
-  flash.classList.add('active');
-  setTimeout(() => flash.classList.remove('active'), 150);
-
-  updateFocusOverlay('analyzing');
-
+  const video = $('webcam-video');
+  setPhase('opening');
   try {
-    const prompt = 'Look at this image. Answer with one word: "focused", "distracted", or "absent".\n- focused: face visible, eyes OPEN, looking at screen/camera\n- distracted: eyes closed, looking away, only hair/back of head visible, or using phone\n- absent: no person in frame';
-    const messages = [
-      {
-        role: 'user',
-        content: [
-          { type: 'image', value: dataURL },
-          { type: 'text', value: prompt },
-        ],
+    await startWebcam(video, {
+      onEnded: () => {
+        if (cameraRun !== run) return;
+        stopCamera();
+        showNotice('카메라 연결이 끊겼습니다. 연결을 확인한 뒤 다시 시작하세요.', { error: true, action: photoFallback });
       },
-    ];
-    inferModule.clearImageCache();
-    const response = await inferModule.generate(messages, { maxNewTokens: maxTokens });
-
-    if (!monitoring) return true;
-
-    const { status } = classifyFocus(response);
-    applyVerdict(status, response);
-    return true;
-  } catch (err) {
-    console.error('분석 오류:', err);
-    $('signal-head').dataset.analyzing = 'false';
-    return false;
-  }
-}
-
-// ========================================
-// MediaPipe 상태 콜백 (모바일)
-// ========================================
-
-let lastFaceStatusTime = 0;
-const FACE_LOG_INTERVAL = 3000; // 3초마다 히스토리 기록
-
-function onFaceStatus(status, label) {
-  updateFocusOverlay(status);
-  setSignal(status);
-
-  const now = Date.now();
-  if (now - lastFaceStatusTime > FACE_LOG_INTERVAL) {
-    lastFaceStatusTime = now;
-    recordAndRender(status, label);
-  }
-}
-
-// ========================================
-// 판정 반영
-// ========================================
-
-function applyVerdict(status, description) {
-  updateFocusOverlay(status);
-  setSignal(status);
-  recordAndRender(status, description);
-}
-
-function recordAndRender(status, description) {
-  session = recordVerdict(session, status, description);
-  saveSession(storage, session);
-  updateCurrentStatus(description, status);
-  renderSession();
-}
-
-// ========================================
-// UI 업데이트
-// ========================================
-
-const OVERLAY_LABELS = {
-  [FocusStatus.FOCUSED]: '집중 중',
-  [FocusStatus.DISTRACTED]: '주의 산만',
-  [FocusStatus.ABSENT]: '자리 비움',
-  analyzing: '분석 중...',
-};
-
-function updateFocusOverlay(status) {
-  const icon = $('focus-icon');
-  const label = $('focus-label');
-
-  icon.className = 'focus-icon';
-  if (status in OVERLAY_LABELS) {
-    icon.classList.add(status);
-    label.textContent = OVERLAY_LABELS[status];
-  } else {
-    label.textContent = '대기 중';
-  }
-
-  $('signal-head').dataset.analyzing = status === 'analyzing' ? 'true' : 'false';
-}
-
-const LAMP_STATES = [FocusStatus.FOCUSED, FocusStatus.DISTRACTED, FocusStatus.ABSENT];
-const LAMP_COLORS = { focused: '#1fd1ad', distracted: '#ffb020', absent: '#ff4d3f' };
-const LAMP_Y = { absent: 8, distracted: 16, focused: 24 };
-const DEFAULT_FAVICON = '/favicon.svg';
-
-/** 신호등 점등: 즉시 켜지고, 이전 등은 한 박자 잔광 */
-function setSignal(status) {
-  const next = LAMP_STATES.includes(status) ? status : 'idle';
-  if (next === signalState) return;
-
-  const head = $('signal-head');
-  const prevLamp = head.querySelector(`[data-lamp="${signalState}"]`);
-  if (prevLamp) {
-    prevLamp.classList.remove('is-decaying');
-    void prevLamp.offsetWidth; // 애니메이션 재시작
-    prevLamp.classList.add('is-decaying');
-    setTimeout(() => prevLamp.classList.remove('is-decaying'), 600);
-  }
-
-  signalState = next;
-  head.dataset.state = next;
-  const label = next === 'idle' ? '대기 중' : OVERLAY_LABELS[next];
-  head.setAttribute('aria-label', `판정 신호: ${label}`);
-
-  // 다른 탭에서도 보이도록 탭 제목과 아이콘에 반영
-  document.title = next === 'idle' ? APP_TITLE : `[${label}] ${APP_TITLE}`;
-  setFavicon(next);
-
-  if (next !== 'idle') $('live-announcer').textContent = `현재 상태: ${label}`;
-}
-
-function setFavicon(state) {
-  let link = document.querySelector('link[rel="icon"]');
-  if (!link) {
-    link = document.createElement('link');
-    link.rel = 'icon';
-    document.head.appendChild(link);
-  }
-  if (state === 'idle') {
-    link.href = DEFAULT_FAVICON;
-    return;
-  }
-  const lamps = Object.entries(LAMP_Y)
-    .map(([k, y]) => `<circle cx='16' cy='${y}' r='4' fill='${k === state ? LAMP_COLORS[k] : '#2a3038'}'/>`)
-    .join('');
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='8' y='1' width='16' height='30' rx='4' fill='#0d0f12'/>${lamps}</svg>`;
-  link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-}
-
-function updateCurrentStatus(description, status) {
-  const card = $('current-status');
-  card.className = 'verdict';
-  if (status) card.classList.add(status);
-
-  $('verdict-word').textContent = getFocusDisplayInfo(status).label;
-  $('current-description').textContent = description || '분석 결과 없음';
-  $('status-time').textContent = new Date().toLocaleTimeString('ko-KR');
-}
-
-function renderSession() {
-  const { stats, history } = session;
-
-  $('stat-total').textContent = stats.total;
-  $('stat-focused').textContent = stats.focused;
-  $('stat-distracted').textContent = stats.distracted;
-  $('stat-absent').textContent = stats.absent;
-
-  const rate = focusRate(stats);
-  $('focus-rate-value').textContent = rate === null ? '--%' : `${rate}%`;
-  $('focus-rate-fill').style.transform = `scaleX(${(rate ?? 0) / 100})`;
-  $('signal-rate').textContent = rate === null ? '--' : String(rate);
-
-  renderSteps(history);
-  renderHistory(history);
-  $('btn-reset-session').disabled = stats.total === 0;
-}
-
-function renderSteps(history) {
-  const row = $('step-row');
-  const ordered = history.slice(0, HISTORY_LIMIT).reverse(); // 오래된 → 최근
-  const cells = [];
-  for (let i = 0; i < HISTORY_LIMIT; i++) {
-    const entry = ordered[i - (HISTORY_LIMIT - ordered.length)];
-    const li = document.createElement('li');
-    li.className = 'step';
-    if (entry) {
-      li.dataset.status = entry.status;
-      const time = new Date(entry.at).toLocaleTimeString('ko-KR');
-      li.title = `${time} ${getFocusDisplayInfo(entry.status).label}`;
-      li.setAttribute('aria-label', li.title);
-      if (i === HISTORY_LIMIT - 1) li.classList.add('is-now');
-    } else {
-      li.setAttribute('aria-hidden', 'true');
-    }
-    cells.push(li);
-  }
-  row.replaceChildren(...cells);
-}
-
-function renderHistory(history) {
-  const list = $('history-list');
-  if (history.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'history-empty';
-    empty.textContent = '아직 분석 기록이 없습니다.';
-    list.replaceChildren(empty);
-    return;
-  }
-
-  const items = history.map((entry) => {
-    const info = getFocusDisplayInfo(entry.status);
-    const item = document.createElement('div');
-    item.className = 'history-item';
-
-    const dot = document.createElement('div');
-    dot.className = `history-dot ${entry.status}`;
-
-    const body = document.createElement('div');
-    body.className = 'history-body';
-
-    const text = document.createElement('div');
-    text.className = 'history-text';
-    text.textContent = entry.text;
-
-    const meta = document.createElement('div');
-    meta.className = 'history-meta';
-
-    const time = document.createElement('span');
-    time.className = 'history-time';
-    time.textContent = new Date(entry.at).toLocaleTimeString('ko-KR');
-
-    const status = document.createElement('span');
-    status.className = `history-status ${entry.status}`;
-    status.textContent = info.label;
-
-    meta.append(time, status);
-    body.append(text, meta);
-    item.append(dot, body);
-    return item;
-  });
-  list.replaceChildren(...items);
-}
-
-// ========================================
-// 세션 저장/복원
-// ========================================
-
-function restoreSession() {
-  const saved = loadSession(storage);
-  if (saved && saved.stats.total > 0) {
-    session = saved;
-    const started = new Date(saved.startedAt).toLocaleString('ko-KR', {
-      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
     });
-    const note = $('session-note');
-    note.textContent = `${started}부터 이어진 세션입니다. 새로 시작하려면 세션 초기화를 누르세요.`;
-    note.classList.remove('hidden');
+  } catch (err) {
+    if (cameraRun !== run) return;
+    console.error('카메라 시작 실패:', err);
+    stopCamera();
+    showNotice(cameraErrorMessage(err, { supported: Boolean(navigator.mediaDevices?.getUserMedia) }), {
+      error: true,
+      action: photoFallback,
+    });
+    return;
   }
-  renderSession();
+  if (cameraRun !== run) return; // 권한 창이 열려 있는 동안 다른 화면으로 옮긴 경우
+
+  $('video-wrapper').dataset.view = 'camera';
+  resetVerdict('분석 중', '첫 판정을 기다리고 있습니다.');
+  setPhase('live');
+  ledger.start();
+  const handlers = createLiveHandlers(selectedModel().kind === 'face' ? FACE_LOG_INTERVAL_MS : 0);
+  engine.startLive(video, { getResolution, ...handlers }).catch((err) => {
+    if (cameraRun === run) failLive(err);
+  });
+}
+
+function createLiveHandlers(logInterval) {
+  let shown = null;
+  let shownAt = -Infinity;
+  let loggedAt = -Infinity;
+  let errors = 0;
+
+  return {
+    onAnalyzing: () => setAnalyzing(true),
+    onVerdict(verdict) {
+      errors = 0;
+      const now = performance.now();
+      const changed = verdict.status !== shown?.status;
+      setAnalyzing(false);
+      setSignal(verdict.status, { inTab: true });
+      drawLiveBox(verdict);
+      if (changed) announce(`현재 상태: ${STATUS_LABELS[verdict.status]}`);
+      if (changed || now - shownAt >= FACE_RENDER_INTERVAL_MS) {
+        renderVerdict(verdict, `${new Date().toLocaleTimeString('ko-KR')} 기준`);
+        shown = verdict;
+        shownAt = now;
+      }
+      if (now - loggedAt >= logInterval) {
+        loggedAt = now;
+        state.session = recordVerdict(state.session, verdict.status, verdict.reason);
+        saveSession(storage, state.session);
+        renderSession(state.session);
+      }
+    },
+    onError(err) {
+      setAnalyzing(false);
+      errors += 1;
+      if (errors < MAX_CONSECUTIVE_ERRORS) {
+        console.warn('프레임 분석 실패:', err);
+        return;
+      }
+      failLive(err);
+    },
+  };
+}
+
+function failLive(err) {
+  console.error('실시간 분석 중단:', err);
+  stopCamera();
+  showNotice(`카메라를 껐습니다. ${analysisErrorMessage(err)}`, { error: true, action: faceFallback(selectedModel()) });
+}
+
+function drawLiveBox({ box, status }) {
+  const canvas = $('face-overlay-canvas');
+  const { videoWidth, videoHeight } = $('webcam-video');
+  if (canvas.width !== videoWidth || canvas.height !== videoHeight) {
+    canvas.width = videoWidth;
+    canvas.height = videoHeight;
+  }
+  canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+  drawFaceBox(canvas, box, status);
+}
+
+function stopCamera() {
+  cameraRun = null;
+  for (const engine of Object.values(engines)) engine.stopLive();
+  stopWebcam($('webcam-video'));
+  if (state.phase !== 'live' && state.phase !== 'opening') return;
+  setAnalyzing(false);
+  setSignal(null);
+  showCameraIdle();
+  setPhase('idle');
 }
 
 function handleResetSession() {
   if (!confirm('집계와 분석 기록을 모두 지우고 새 세션을 시작할까요?')) return;
   clearSession(storage);
-  session = createSession();
-  $('session-note').classList.add('hidden');
-  $('current-status').className = 'verdict';
-  $('verdict-word').textContent = monitoring ? '분석 중...' : '대기 중';
-  $('current-description').textContent = '모니터링을 시작하면 AI가 실시간으로 상태를 분석합니다.';
-  $('status-time').textContent = '--:--:--';
-  renderSession();
+  state.session = createSession();
+  renderSessionNote(null);
+  renderSession(state.session);
+}
+
+function restoreSession() {
+  const saved = loadSession(storage);
+  if (!saved || saved.stats.total === 0) return;
+  state.session = saved;
+  renderSessionNote(saved.startedAt);
+}
+
+// ========================================
+// 사진
+// ========================================
+
+function showPhoto(photo) {
+  state.photo = photo;
+  renderPhotoList(state.photos, photo, showPhoto);
+  $('btn-reanalyze').classList.toggle('hidden', !photo);
+  $('btn-reanalyze').textContent = photo?.verdict || photo?.failed ? '이 사진 다시 분석' : '이 사진 분석';
+  if (!photo) {
+    $('video-wrapper').dataset.view = 'idle';
+    $('camera-idle-text').textContent = IS_MOBILE
+      ? '사진을 고르면 여기에 표시됩니다.'
+      : '사진을 여기에 끌어다 놓거나 붙여 넣으세요.';
+    resetVerdict('대기 중', '사진을 고르면 이 기기에서 분석합니다.');
+    setSignal(null);
+    return;
+  }
+
+  $('video-wrapper').dataset.view = 'photo';
+  drawPhoto(photo);
+  if (photo.verdict) {
+    renderVerdict(photo.verdict, `${photo.modelLabel} · ${photo.name}`);
+    setSignal(photo.verdict.status);
+  } else {
+    resetVerdict(photo.failed ? '분석 실패' : '분석 전', photo.failed ? '이 사진을 분석하지 못했습니다. 다시 분석해 보세요.' : photo.name);
+    setSignal(null);
+  }
+}
+
+/** @param {{ name: string, blob: Blob }[]} items */
+async function addPhotos(items, rejected = []) {
+  const added = [];
+  for (const { name, blob } of items) {
+    try {
+      const image = await decodePhoto(blob);
+      added.push({ name, image, thumbnail: createThumbnail(image), verdict: null, modelLabel: '', failed: false });
+    } catch {
+      rejected.push({ name, reason: '이 브라우저가 열 수 없는 이미지 형식입니다' });
+    }
+  }
+  if (state.source !== 'photo') return;
+  if (rejected.length > 0) showNotice(rejectionMessage(rejected), { error: true });
+  if (added.length === 0) return;
+
+  state.photos = [...added.toReversed(), ...state.photos].slice(0, MAX_PHOTOS);
+  if (state.phase !== 'idle') {
+    // 모델 준비나 다른 사진의 분석이 끝날 때까지 기다리므로, 받았다는 사실을 바로 보여 준다
+    if (state.photo) renderPhotoList(state.photos, state.photo, showPhoto);
+    else showPhoto(added[0]);
+    announce(`사진 ${added.length}장을 목록에 추가했습니다. 차례가 되면 분석합니다.`);
+  }
+  await analyzePhotos(added);
+}
+
+function handleFiles(files) {
+  if (files.length === 0) return;
+  hideNotice();
+  const { accepted, rejected } = sortPhotoFiles(files);
+  addPhotos(accepted.map((file) => ({ name: file.name || '붙여 넣은 이미지', blob: file })), rejected);
+}
+
+/** 사진을 한 장씩 차례로 분석한다. 분석 중에 추가된 사진은 뒤에 이어서 처리한다 */
+async function analyzePhotos(photos) {
+  state.queue.push(...photos);
+  if (state.phase !== 'idle' || state.queue.length === 0) return;
+
+  showPhoto(state.queue[0]);
+  const engine = await prepareModel();
+  if (!engine) {
+    analyzePhotos([]); // 취소가 끝나기 전에 추가된 사진이 있으면 다시 시작한다
+    return;
+  }
+
+  const { label } = selectedModel();
+  const opener = document.activeElement;
+  ledger.start();
+  setPhase('judging');
+  while (state.queue.length > 0) {
+    const photo = state.queue.shift();
+    if (!state.photos.includes(photo)) continue; // 목록에서 지워진 사진
+    showPhoto(photo);
+    setAnalyzing(true);
+    await nextPaint(); // 얼굴 감지는 동기 실행이므로 진행 표시를 먼저 그린다
+    try {
+      photo.verdict = await engine.analyzePhoto(photo.image, { resolution: getResolution() });
+      photo.modelLabel = label;
+      photo.failed = false;
+    } catch (err) {
+      console.error('사진 분석 실패:', err);
+      photo.verdict = null;
+      photo.failed = true;
+      showNotice(analysisErrorMessage(err), { error: true, action: faceFallback(selectedModel()) });
+    }
+    setAnalyzing(false);
+    if (state.source !== 'photo') break;
+    if (state.photos.includes(photo)) {
+      showPhoto(photo);
+      announce(photo.verdict ? `${photo.name}: ${STATUS_LABELS[photo.verdict.status]}. ${photo.verdict.reason}` : `${photo.name}: 분석 실패`);
+    }
+  }
+  setPhase('idle');
+  returnFocus(opener);
+}
+
+/** requestAnimationFrame은 가려진 탭에서 멈추므로 타이머로 한 번 그릴 시간을 준다 */
+const nextPaint = () => new Promise((resolve) => { setTimeout(resolve, 60); });
+
+async function handleSample(button) {
+  const { sample, name } = button.dataset;
+  button.disabled = true; // 받는 동안 여러 번 눌러도 한 번만 추가한다. 이후에는 renderControls가 관리한다
+  hideNotice();
+  try {
+    const response = await fetch(`/samples/${sample}.webp`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    await addPhotos([{ name, blob: await response.blob() }]);
+  } catch (err) {
+    console.error('예시 사진을 불러오지 못함:', err);
+    showNotice('예시 사진을 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 누르세요.', { error: true });
+  } finally {
+    renderControls();
+    returnFocus(button);
+  }
+}
+
+function handleClearPhotos() {
+  state.photos = [];
+  state.queue = [];
+  hideNotice();
+  showPhoto(null);
+  $('btn-pick').focus(); // 누른 버튼은 비활성화되어 초점을 잃는다
+}
+
+function bindPhotoInputs() {
+  const input = $('photo-input');
+  $('btn-pick').addEventListener('click', () => input.click());
+  input.addEventListener('change', () => {
+    const files = [...input.files];
+    input.value = ''; // 같은 파일을 다시 골라도 change가 일어나도록 비운다
+    handleFiles(files);
+  });
+
+  // 놓을 위치가 어긋나도 브라우저가 파일을 열어 화면을 떠나지 않도록 창 전체에서 받는다
+  const frame = $('video-wrapper');
+  const carriesFiles = (event) => event.dataTransfer?.types.includes('Files');
+  window.addEventListener('dragover', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    frame.classList.toggle('is-drop-target', state.source === 'photo');
+  });
+  window.addEventListener('dragleave', (event) => {
+    if (!event.relatedTarget) frame.classList.remove('is-drop-target');
+  });
+  window.addEventListener('drop', (event) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    frame.classList.remove('is-drop-target');
+    if (state.source === 'photo') handleFiles([...event.dataTransfer.files]);
+  });
+  document.addEventListener('paste', (event) => {
+    if (state.source === 'photo') handleFiles([...event.clipboardData.files]);
+  });
+  for (const button of document.querySelectorAll('.sample')) {
+    button.addEventListener('click', () => handleSample(button));
+  }
 }
 
 // ========================================
 // 초기화
 // ========================================
 
-function checkMobile() {
-  if (!IS_MOBILE_DEVICE) return;
-
-  const warning = $('mobile-warning');
-  if (warning) warning.classList.remove('hidden');
-
-  // 모바일: 해상도/모델 선택기 숨기기 (얼굴 감지 모델 사용)
-  const resGroup = $('resolution-select')?.closest('.control-group');
-  if (resGroup) resGroup.style.display = 'none';
-  const modelRow = $('model-select')?.closest('.model-row');
-  if (modelRow) {
-    const label = modelRow.querySelector('.control-label');
-    if (label) label.textContent = 'AI 모델 (모바일 · 얼굴 감지 약 3.6MB)';
-    $('model-select').style.display = 'none';
-  }
-}
-
-async function init() {
-  initLanding();
-  checkMobile();
-  populateModels();
-  restoreSession();
-
-  // 이벤트 바인딩
+function init() {
+  $('btn-start').addEventListener('click', () => (['live', 'opening'].includes(state.phase) ? stopCamera() : startCamera()));
   $('btn-load-model').addEventListener('click', handleLoadModel);
-  $('btn-start').addEventListener('click', toggleMonitoring);
+  $('btn-cancel-load').addEventListener('click', cancelPreparation);
   $('btn-clear-cache').addEventListener('click', handleClearCache);
   $('btn-reset-session').addEventListener('click', handleResetSession);
+  $('btn-reanalyze').addEventListener('click', () => {
+    hideNotice();
+    analyzePhotos([state.photo]);
+  });
+  $('btn-clear-photos').addEventListener('click', handleClearPhotos);
   $('app-notice-close').addEventListener('click', hideNotice);
+  $('app-notice-action').addEventListener('click', () => {
+    hideNotice();
+    noticeAction?.();
+  });
+  bindPhotoInputs();
 
-  await checkWebGPU();
+  restoreSession();
+  applyRoute({ moveFocus: false });
+  window.addEventListener('hashchange', () => applyRoute());
+  checkWebGPU();
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init);
-} else {
-  init();
-}
+init();
