@@ -16,9 +16,13 @@ On devices that `app.js` detects as mobile, load MediaPipe Face Landmarker (floa
 
 ## Consequences
 
-- Phones get a live verdict on every animation frame with a download of a few MB.
+- Phones get a live verdict several times a second with a download of a few MB.
 - The two paths use different methods. Desktop asks a VLM, and mobile applies hand-tuned thresholds, so their verdicts are not comparable. Two later fixes (`8ed592b` for the face-quality gate, `2fd4cf0` for the blink threshold of 0.45 and the 800 ms sustain) show that the thresholds need manual tuning.
-- `src/smolvlm.js` from step 2 is still in the tree but is no longer imported.
+- `src/smolvlm.js` from step 2 was removed on 2026-12-23.
+
+## Update, 2026-12-23
+
+The face path is no longer mobile only. It is the default on every device, because it needs no WebGPU and gives a verdict after a 3.8 MB model download. Phones still get no vision model. The rules moved to `src/face-rules.js` and have unit tests. The loop runs on a 50 ms timer instead of `requestAnimationFrame`, which stops in a background tab.
 
 ## Alternatives considered
 

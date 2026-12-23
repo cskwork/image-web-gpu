@@ -1,7 +1,11 @@
 /**
- * 모델 구성
- * 450M (모바일/기본) + 1.6B (데스크톱/고성능)
+ * 분석 모델 목록과 선택 규칙
+ * 얼굴 감지(MediaPipe, 모든 기기) + 비전 언어 모델 450M / 1.6B (데스크톱)
  */
+
+export const FACE_MODEL_ID = 'face-landmarker';
+export const FACE_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
 const HF_450M = 'https://huggingface.co/onnx-community/LFM2-VL-450M-ONNX/resolve/main';
 const HF_1_6B = 'https://huggingface.co/LiquidAI/LFM2.5-VL-1.6B-ONNX/resolve/main';
@@ -28,12 +32,22 @@ const ARCH_1_6B = {
 
 // 모델 구성 (UI에는 기술명을 숨기고 용도/크기만 표시)
 export const MODELS = {
-  // === 450M 모델 (모바일/기본) ===
+  // === 얼굴 감지 (WebGPU 불필요) ===
+  [FACE_MODEL_ID]: {
+    id: FACE_MODEL_ID,
+    kind: 'face',
+    label: '얼굴 감지',
+    summary: '고개 방향과 눈을 재서 실시간으로 판정합니다. WebGPU가 없어도 됩니다.',
+    size: '약 3.8 MB',
+  },
+  // === 450M 모델 ===
   'LFM2-VL-450M-Q4F16': {
     id: 'LFM2-VL-450M-Q4F16',
     path: HF_450M,
-    label: '기본 (권장)',
-    size: '~316 MB',
+    kind: 'vlm',
+    label: '비전 모델 기본',
+    summary: '장면 전체를 보고 짧은 질문에 예나 아니요로 답하는 비전 언어 모델입니다.',
+    size: '약 316 MB',
     arch: ARCH_450M,
     quantization: { decoder: 'q4f16', visionEncoder: 'q4f16' },
   },
@@ -41,42 +55,67 @@ export const MODELS = {
   'LFM2.5-VL-1.6B-merge-linear-Q4-Q4': {
     id: 'LFM2.5-VL-1.6B-merge-linear-Q4-Q4',
     path: HF_1_6B,
-    label: '고성능',
-    size: '~1.8 GB',
+    kind: 'vlm',
+    label: '비전 모델 고성능',
+    summary: '같은 방식의 더 큰 모델입니다. 메모리를 더 많이 씁니다.',
+    size: '약 1.8 GB',
     arch: ARCH_1_6B,
     quantization: { decoder: 'q4', visionEncoder: 'q4' },
   },
   'LFM2.5-VL-1.6B-merge-linear-Q4-FP16': {
     id: 'LFM2.5-VL-1.6B-merge-linear-Q4-FP16',
     path: HF_1_6B,
-    label: '고성능 고정밀',
-    size: '~2.3 GB',
+    kind: 'vlm',
+    label: '비전 모델 고정밀',
+    summary: '고성능 모델에서 이미지를 읽는 부분의 정밀도를 높였습니다.',
+    size: '약 2.3 GB',
     arch: ARCH_1_6B,
     quantization: { decoder: 'q4', visionEncoder: 'fp16' },
   },
 };
 
-// 기본 설정
-export const DEFAULT_CONFIG = {
-  defaultModel: 'LFM2-VL-450M-Q4F16',
-  maxNewTokens: 512,
-  temperature: 0.0,
-};
-
-export function getConfig() {
-  const config = { ...DEFAULT_CONFIG };
-  if (typeof import.meta !== 'undefined' && import.meta.env) {
-    if (import.meta.env.VITE_DEFAULT_MODEL) {
-      config.defaultModel = import.meta.env.VITE_DEFAULT_MODEL;
-    }
-  }
-  return config;
-}
+const ENV_DEFAULT_MODEL = import.meta.env?.VITE_DEFAULT_MODEL;
 
 export function getModelConfig(modelId) {
   return MODELS[modelId];
 }
 
-export function getAvailableModels() {
-  return Object.values(MODELS);
+/** 휴대전화에서는 비전 언어 모델이 메모리 부족으로 종료되므로 얼굴 감지만 제공한다 (ADR 0001) */
+export function getAvailableModels({ isMobile = false } = {}) {
+  return Object.values(MODELS).filter((m) => !isMobile || m.kind === 'face');
+}
+
+/** 처음 고를 모델: 사용자가 저장한 선택 → 빌드 설정 → 얼굴 감지 */
+export function chooseModelId({ isMobile = false, saved = null, envDefault = ENV_DEFAULT_MODEL } = {}) {
+  const ids = getAvailableModels({ isMobile }).map((m) => m.id);
+  return [saved, envDefault].find((id) => ids.includes(id)) ?? FACE_MODEL_ID;
+}
+
+/** 비전 언어 모델의 ONNX 그래프 파일 이름 (양자화 접미사 포함) */
+export function graphNames({ arch, quantization }) {
+  const { decoder, visionEncoder } = quantization;
+  return {
+    embedTokens: `${arch.embedTokens}_${decoder.includes('f16') ? decoder : 'fp16'}`,
+    visionEncoder: `${arch.visionEncoder}_${visionEncoder}`,
+    decoder: `${arch.decoder}_${decoder}`,
+  };
+}
+
+/** 그래프 하나를 이루는 파일의 URL. 가중치는 모두 외부 데이터 파일에 있다 */
+export function graphFiles(basePath, name) {
+  const count = EXTERNAL_DATA_FILE_COUNTS[name] ?? 1;
+  const data = Array.from({ length: count }, (_, i) => `${name}.onnx_data${i ? `_${i}` : ''}`);
+  return {
+    graph: `${basePath}/onnx/${name}.onnx`,
+    data: data.map((path) => ({ path, url: `${basePath}/onnx/${path}` })),
+  };
+}
+
+/** 모델이 브라우저에 모두 저장되어 있는지 판정할 때 쓰는 파일 목록 */
+export function requiredUrls(model) {
+  if (model.kind === 'face') return [FACE_MODEL_URL];
+  return Object.values(graphNames(model)).flatMap((name) => {
+    const { graph, data } = graphFiles(model.path, name);
+    return [graph, ...data.map((d) => d.url)];
+  });
 }

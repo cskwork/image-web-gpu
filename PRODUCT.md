@@ -22,33 +22,39 @@ web
 
 ## Product Purpose
 
-A browser app that watches the webcam and classifies the person in frame as
-focused (집중), distracted (주의 산만), or away (자리 비움), then keeps a running tally,
-a focus rate, and a timestamped history. Success is: the model loads, the camera
-starts, and the verdicts update live without anything leaving the device.
+A browser app that watches the webcam, or looks at photos the visitor picks, and
+classifies the person in frame as focused (집중), distracted (주의 산만), or away
+(자리 비움). The camera mode keeps a running tally, a focus rate, and a timestamped
+history. Success is: a visitor gets a first verdict within a minute, with or without a
+camera or WebGPU, and nothing leaves the device.
 
 ## Positioning
 
-All inference runs on the visitor's own device. Desktop uses LiquidAI LFM2-VL
-vision-language models through ONNX Runtime Web on WebGPU; mobile uses MediaPipe
-Face Landmarker (about 3.6 MB, real time). No frames are sent to a server.
+All inference runs on the visitor's own device. MediaPipe Face Landmarker (about
+3.8 MB, real time) is the default everywhere. Desktop can switch to LiquidAI LFM2-VL
+vision-language models through ONNX Runtime Web on WebGPU. No frames are sent to a server.
 
 ## Operating Context
 
-- Desktop Chrome or Edge with WebGPU is the recommended environment; mobile works
-  on a lighter face-landmark path.
-- First use downloads model weights (about 316 MB to 2.3 GB on desktop, about
-  3.6 MB on mobile) from Hugging Face or Google Storage and caches them in the
+- Any current browser runs the face model. The vision models need desktop Chrome or
+  Edge with WebGPU to be usable.
+- First use downloads model weights (about 3.8 MB for the face model,
+  316 MB to 2.3 GB for the vision models) from Hugging Face or Google Storage and caches them in the
   browser (OPFS/IndexedDB). A clear-cache control exists.
-- Requires camera permission. The site is served with COOP/COEP headers
+- The camera mode requires camera permission; the photo mode does not. The site is served with COOP/COEP headers
   (cross-origin isolation), so every asset must be same-origin or CORS/CORP-clean.
 
 ## Capabilities and Constraints
 
-- Model choice (desktop): 기본 (~316 MB), 고성능 (~1.8 GB), 고성능 고정밀 (~2.3 GB).
+- Inputs: live camera, or photos (picker, drop, paste, three AI-generated samples).
+- Model choice: 얼굴 감지 (약 3.8 MB, all devices); on desktop also 비전 모델 기본
+  (약 316 MB), 고성능 (약 1.8 GB), 고정밀 (약 2.3 GB).
 - Capture resolution choice (desktop): 256, 384 (recommended), 448, 512 px.
-- Live states: 대기 중, 분석 중, 집중 중, 주의 산만, 자리 비움.
-- Session stats: total, focused, distracted, absent, focus rate, last 20 history rows.
+- Live states: 대기 중, 분석 중, 집중 중, 주의 산만, 자리 비움, 판정 불가. A photo can also be
+  분석 전 or 분석 실패.
+- Every verdict shows its evidence: measured values against limits, or the model's answers.
+- A counter shows requests to other servers since analysis started.
+- Session stats (camera only): total, focused, distracted, absent, focus rate, last 20 history rows.
 - Frontend only: no backend, no accounts, no analytics.
 - Korean UI (lang="ko").
 

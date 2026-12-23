@@ -3,14 +3,12 @@
  * Provides a clean interface between the app and the VL model
  */
 
-import { VLModel, clearModelCache, getCacheInfo, setDebug } from './vl-model.js';
+import { VLModel } from './vl-model.js';
 import { getModelConfig } from './config.js';
+import { setDebug } from './debug.js';
 
 // Expose debug toggle on window for browser console access
 if (typeof window !== 'undefined') window.setDebug = setDebug;
-
-// Re-export cache utilities
-export { clearModelCache, getCacheInfo, setDebug };
 
 export class WebGPUInference {
   constructor() {
@@ -25,6 +23,7 @@ export class WebGPUInference {
    * @param {string} modelId - Model ID from config
    * @param {object} options - Loading options
    * @param {function} options.progressCallback - Progress callback
+   * @param {AbortSignal} [options.signal] - Cancels the download
    */
   async loadModel(modelId, options = {}) {
     if (this.isLoading) {
@@ -46,7 +45,7 @@ export class WebGPUInference {
 
       // Dispose old model if exists
       if (this.model) {
-        this.model.dispose();
+        await this.model.dispose();
         this.model = null;
       }
 
@@ -56,9 +55,10 @@ export class WebGPUInference {
       // Load the model with quantization and arch config
       await this.model.load(modelConfig.path, {
         device: 'webgpu',
-        quantization: modelConfig.quantization || { decoder: 'q4', visionEncoder: 'q4' },
-        arch: modelConfig.arch || null,
+        quantization: modelConfig.quantization,
+        arch: modelConfig.arch,
         progressCallback: options.progressCallback,
+        signal: options.signal,
       });
 
       this.currentModelId = modelId;

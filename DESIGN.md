@@ -70,7 +70,7 @@ components:
     padding: "0 24px"
   button-go-active:
     backgroundColor: "{colors.stop-red}"
-    textColor: "#ffffff"
+    textColor: "#2b0703"
   button-guide:
     backgroundColor: "{colors.guide-blue}"
     textColor: "#ffffff"
@@ -163,9 +163,9 @@ The palette has three signal lights, two kinds of road sign, and a night ground.
 
 ## Layout
 
-On desktop (1080px and up), the page is two columns. On the left, a stage holds the camera frame (16:10) with the vertical signal head beside it, the start controls under both, and the guide-sign setup board at the bottom. On the right is a sticky readout column (320–400px) with the verdict, focus rate, tally plate, step row, and history. The max width is 1520px, with 28px gutters and 32px between the columns.
+On desktop (1080px and up), the page is two columns. On the left, a stage holds the input switch, the frame (16:10) with the vertical signal head beside it, and the controls under both. The guide-sign model board sits below the stage. On the right is a sticky readout column (320–400px) with the verdict, its evidence, the request counter, and then either the camera session (focus rate, tally plate, step row, history) or the list of analysed photos. In photo mode the frame is lower and the lenses are 64px, so the sample photos fit in the first screen. The max width is 1520px, with 28px gutters and 32px between the columns.
 
-Below 1080px the readout stacks under the stage. Below 760px the signal head turns horizontal (red, amber, green from left to right, like Korean horizontal signals), the lens shrinks from 84px to 64px, the camera frame goes to 4:3, and the primary buttons fill the full width. On mobile, the landing puts the key art in the top 42dvh and the copy below it.
+Below 1080px the readout stacks under the stage, and the model board comes last. Below 760px the signal head turns horizontal (red, amber, green from left to right, like Korean horizontal signals), the lens shrinks from 84px to 64px, the camera frame goes to 4:3, and the primary buttons fill the full width. On mobile, the landing puts the key art in the top 42dvh and the copy below it.
 
 Spacing rhythm: 8, 12, 16, and 28px. Headings get more space above than below.
 
@@ -186,17 +186,26 @@ Signs have gently rounded corners: 6px for plates, 8px for controls, 10px for pa
 A housing with three visored lenses (부재, 산만, 집중 from top to bottom) and an LED countdown window showing the focus rate. An unlit lens shows a dim LED dot grid and a ghost pictogram. A lit lens shows bright LED dots, a dark pictogram, and emitted glow. States change instantly, and the previous lamp decays over 520ms (switched off under reduced motion). The whole head is `role="img"` with a live `aria-label`.
 
 ### Buttons
-- **Go (primary):** Go Teal on dark teal ink, 52px tall, 8px radius. Switches to Stop Red with white text while monitoring. When disabled it becomes a housing-colored slab.
-- **Guide:** Guide Blue with a white inner rule, 60px tall. Used for the landing entry and nowhere else.
-- **Plate:** Plate White with a black inner rule. Used for secondary actions on the setup board.
+- **Go (primary):** Go Teal on dark teal ink, 52px tall, 8px radius. Switches to Stop Red with dark red ink while the camera is on (white on Stop Red is only 3.3:1). When disabled it becomes a housing-colored slab.
+- **Guide:** Guide Blue with a white inner rule, 60px tall. Used for the primary landing entry and nowhere else.
+- **Plate:** Plate White with a black inner rule. Used for secondary actions on the model board, the second landing entry, and the action in a notice.
 - **Ghost:** transparent with a 1px hairline. Used for low-stakes actions (reset session, dismiss).
 - **Focus:** a 3px Lane Yellow outline at 3px offset on every interactive element.
 
 ### Inputs / Selects
 White plate selects, 44px tall, with a drawn chevron.
 
+### Input Switch
+Two links (카메라, 사진) in a housing strip. The current one is a white plate, the other is plain Mist Ink text.
+
+### Model Board
+The guide-blue board lists models the way a direction sign lists destinations and distances: name and one line of explanation on the left, download size in sign numerals on the right, "저장됨" under the size when the files are stored. Rows are native radio buttons.
+
+### Evidence Scale
+One row per measured value: label, value and limit in sign numerals, and a flat 6px scale with a Road White tick at the limit. A value over its limit turns Signal Amber and adds the word "초과".
+
 ### Tally Plate
-A white auxiliary sign that lists state and count the way a road sign lists destination and distance, with a lamp-colored key dot next to each label.
+A white auxiliary sign with four counts side by side, with a lamp-colored key dot next to each label.
 
 ### Step Row
 Twenty LED cells in a housing strip, oldest to newest from left to right. Empty cells stay dark, and the newest cell gets a white ring.
