@@ -4,13 +4,13 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>AI 근무 집중도 모니터</title>
-    <meta name="description" content="카메라 영상이나 사진을 브라우저 안에서 분석해 집중 · 산만 · 부재를 판정합니다. 영상과 사진은 서버로 보내지 않습니다.">
+    <meta name="description" content="카메라 영상이나 사진을 브라우저 안에서 분석해, 책상에 앉은 한 사람이 화면을 보고 있는지 신호등으로 보여 줍니다. 영상과 사진은 서버로 보내지 않습니다.">
     <meta name="theme-color" content="#0b1017">
     <meta name="color-scheme" content="dark">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <meta property="og:type" content="website">
     <meta property="og:title" content="AI 근무 집중도 모니터">
-    <meta property="og:description" content="브라우저 안에서, 완전 로컬 처리. 웹캠으로 집중 · 산만 · 부재를 실시간 판정합니다.">
+    <meta property="og:description" content="책상에 앉은 한 사람이 화면을 보고 있는지 신호등으로 보여 줍니다. 영상과 사진은 기기 밖으로 나가지 않습니다.">
     <meta property="og:url" content="https://image-web-gpu.vercel.app/">
     <meta property="og:image" content="https://image-web-gpu.vercel.app/og-image.jpg">
     <meta property="og:image:width" content="1200">
@@ -42,10 +42,11 @@
                 AI 근무 집중도 모니터
             </p>
 
-            <h1 class="landing-title">브라우저에서 실행되는<br>AI 집중도 분석</h1>
+            <h1 class="landing-title">화면을 보고 있는지<br>신호등으로 보여 줍니다</h1>
             <p class="landing-desc">
-                카메라 영상이나 사진 한 장을 AI가 보고 집중 · 산만 · 부재 중 하나의 등을 켭니다.
-                모든 분석은 이 기기에서 끝나며, 영상과 사진은 서버로 보내지 않습니다.
+                <strong>책상에서 컴퓨터로 일하는 한 사람</strong>을 위한 AI 도구입니다.
+                화면을 보면 청록, 다른 곳을 보면 노랑, 자리를 비우면 빨강 등이 켜집니다.
+                카메라 영상과 사진은 이 기기 안에서만 분석하며 서버로 보내지 않습니다.
             </p>
 
             <div class="landing-actions">
@@ -59,8 +60,9 @@
             </div>
 
             <ul class="landing-facts">
+                <li>서서 일하는 사람이나 여러 명이 함께 있는 곳에는 맞지 않습니다.</li>
                 <li>회원 가입 없이 바로 쓸 수 있습니다.</li>
-                <li>WebGPU가 없는 브라우저와 휴대전화에서는 가벼운 얼굴 감지 모델로 작동합니다.</li>
+                <li>AI 모델이 브라우저 안에서 실행됩니다. WebGPU가 없는 브라우저와 휴대전화에서도 가벼운 얼굴 감지 모델로 작동합니다.</li>
                 <li>판정은 참고용이며 정확도를 측정한 적이 없습니다.</li>
             </ul>
         </div>
@@ -102,6 +104,18 @@
                     <div class="camera-idle" aria-hidden="true">
                         <img src="/images/lens-idle-720.webp" width="720" height="720" alt="" decoding="async">
                     </div>
+                    <div class="fit-plate only-photo">
+                        <div class="fit">
+                            <svg class="fit-picto" viewBox="0 0 96 64" aria-hidden="true"><rect x="12" y="4" width="72" height="50" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M36 62h24M48 54v8" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="48" cy="24" r="11" fill="currentColor"/><path d="M26 52.5c1.5-9.5 10-14.5 22-14.5s20.5 5 22 14.5z" fill="currentColor"/></svg>
+                            <h2>잘 맞는 사진</h2>
+                            <p>책상 앞 한 사람의 얼굴이 크게 나온 사진</p>
+                        </div>
+                        <div class="fit">
+                            <svg class="fit-picto" viewBox="0 0 96 64" aria-hidden="true"><g fill="currentColor"><circle cx="24" cy="9" r="6"/><path d="M15 21a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v18h-4v23h-4V41h-2v21h-4V39h-4z"/><circle cx="48" cy="9" r="6"/><path d="M39 21a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v18h-4v23h-4V41h-2v21h-4V39h-4z"/><circle cx="72" cy="9" r="6"/><path d="M63 21a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v18h-4v23h-4V41h-2v21h-4V39h-4z"/></g><path d="M8 60 88 4" stroke="var(--plate)" stroke-width="9"/><path d="M8 60 88 4" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
+                            <h2>맞지 않는 사진</h2>
+                            <p>서서 일하는 사람이나 여러 명이 나온 사진</p>
+                        </div>
+                    </div>
                     <p class="camera-idle-text" id="camera-idle-text"></p>
 
                     <span class="osd-corner osd-tl" aria-hidden="true"></span>
@@ -138,7 +152,7 @@
                         <span class="lens">
                             <svg class="picto" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11c2.4 3.2 5.5 4.8 9 4.8s6.6-1.6 9-4.8"/><path d="M6.5 14.6 5 17M12 15.8V18.6M17.5 14.6 19 17"/></svg>
                         </span>
-                        <span class="lamp-name">산만</span>
+                        <span class="lamp-name">화면 안 봄</span>
                     </div>
                     <div class="lamp lamp-focused" data-lamp="focused">
                         <span class="lens">
@@ -162,7 +176,14 @@
                     </button>
                     <input id="photo-input" class="visually-hidden" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true">
                     <button id="btn-reanalyze" class="btn btn-ghost only-photo" type="button">이 사진 다시 분석</button>
-                    <p id="cost-note" class="cost-note"></p>
+                    <div class="start-notes">
+                        <p class="privacy-note">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                            <span class="only-camera">영상은 이 기기에서만 보고, 저장하거나 보내지 않습니다.</span>
+                            <span class="only-photo">사진은 이 기기에서만 보고, 저장하거나 보내지 않습니다.</span>
+                        </p>
+                        <p id="cost-note" class="cost-note"></p>
+                    </div>
                 </div>
 
                 <div id="app-notice" class="notice hidden" role="alert">
@@ -203,9 +224,20 @@
                     <dl id="evidence-list" class="evidence-list"></dl>
                 </div>
 
+                <form id="ask" class="ask only-photo hidden" novalidate>
+                    <label class="history-title" for="ask-input">이 사진에 대해 직접 물어보기</label>
+                    <div class="ask-row">
+                        <input id="ask-input" class="ask-input" type="text" maxlength="200" autocomplete="off" aria-describedby="ask-hint" placeholder="예: What is this person doing?">
+                        <button id="btn-ask" class="btn btn-plate" type="submit">묻기</button>
+                    </div>
+                    <p id="ask-hint" class="ask-hint"></p>
+                    <div id="ask-progress"></div>
+                    <dl id="answer-list" class="answer-list"></dl>
+                </form>
+
                 <p id="ledger" class="ledger hidden">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-                    <span id="ledger-text"></span>
+                    <span><strong id="ledger-claim"></strong> <span id="ledger-detail" class="ledger-detail"></span></span>
                 </p>
 
                 <div class="photo-results only-photo">
@@ -213,7 +245,7 @@
                         <h3 class="history-title">사진 목록</h3>
                         <button id="btn-clear-photos" class="btn btn-ghost btn-sm" type="button" disabled>목록 비우기</button>
                     </div>
-                    <p class="session-note">최근 12장만 보여주며, 새로고침하면 사라집니다.</p>
+                    <p class="session-note">최근 결과 12개만 보여 주며, 새로고침하면 사라집니다.</p>
                     <ol id="photo-list" class="photo-list"></ol>
                 </div>
 
@@ -229,10 +261,12 @@
 
                 <dl class="tally-plate only-camera" aria-label="세션 집계">
                     <div class="tally-row tally-focused"><dt><span class="tally-key" aria-hidden="true"></span>집중</dt><dd id="stat-focused">0</dd></div>
-                    <div class="tally-row tally-distracted"><dt><span class="tally-key" aria-hidden="true"></span>산만</dt><dd id="stat-distracted">0</dd></div>
+                    <div class="tally-row tally-distracted"><dt><span class="tally-key" aria-hidden="true"></span>화면 안 봄</dt><dd id="stat-distracted">0</dd></div>
                     <div class="tally-row tally-absent"><dt><span class="tally-key" aria-hidden="true"></span>부재</dt><dd id="stat-absent">0</dd></div>
                     <div class="tally-row tally-total"><dt>전체</dt><dd id="stat-total">0</dd></div>
                 </dl>
+
+                <p id="tally-note" class="session-note tally-note only-camera hidden"></p>
 
                 <div class="steps only-camera">
                     <div class="steps-head">
@@ -259,6 +293,7 @@
                     <span class="guide-sign-sub">처음 한 번 내려받아 이 브라우저에 저장합니다.</span>
                 </h2>
                 <div id="model-list" class="model-list" role="radiogroup" aria-labelledby="model-heading"></div>
+                <div id="board-progress"></div>
                 <div class="model-foot">
                     <div id="resolution-group" class="control-group">
                         <label class="control-label" for="resolution-select">모델에 보여줄 크기</label>

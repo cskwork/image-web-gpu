@@ -271,6 +271,7 @@ a.wordmark { min-height: 44px; }
   max-width: 34em;
   text-wrap: pretty;
 }
+.landing-desc strong { font-weight: 700; color: var(--ink); }
 
 .landing-actions {
   display: flex;
@@ -393,6 +394,7 @@ a.wordmark { min-height: 44px; }
 .video-wrapper {
   grid-area: video;
   position: relative;
+  scroll-margin: calc(var(--header-h) + 12px) 0 12px;
   aspect-ratio: 16 / 10;
   max-height: calc(100dvh - var(--header-h) - 190px);
   min-height: 260px;
@@ -431,12 +433,36 @@ a.wordmark { min-height: 44px; }
 
 .video-wrapper.is-drop-target { box-shadow: inset 0 0 0 4px var(--marking); }
 
+/* 사진을 고르기 전: 맞는 사진과 맞지 않는 사진을 보조표지로 알린다 */
+[data-source='photo'] :is(.camera-idle, [data-view='idle'] .focus-overlay),
+.video-wrapper:not([data-view='idle']) .fit-plate { display: none; }
+.fit-plate {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(560px, calc(100% - 72px));
+  height: fit-content;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 26px 8px 24px;
+  border-radius: 10px;
+  background: var(--plate);
+  color: var(--plate-ink);
+  box-shadow: inset 0 0 0 4px var(--plate), inset 0 0 0 6px var(--plate-ink), 0 18px 36px -24px rgba(0, 0, 0, 0.9);
+}
+.fit { display: grid; justify-items: center; align-content: start; padding: 0 18px; text-align: center; }
+.fit + .fit { border-left: 1px solid rgba(18, 20, 24, 0.2); }
+.fit-picto { width: min(108px, 80%); height: auto; }
+.fit h2 { margin-top: 16px; font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+.fit p { margin-top: 4px; font-size: 14px; line-height: 1.5; color: var(--plate-ink-2); text-wrap: balance; }
+
 /* 모델 준비 과정 */
 .prep {
   position: absolute;
   left: 50%;
   bottom: 28px;
   z-index: 5;
+  scroll-margin: calc(var(--header-h) + 12px) 0 12px;
   width: min(440px, calc(100% - 48px));
   transform: translateX(-50%);
   display: grid;
@@ -446,6 +472,9 @@ a.wordmark { min-height: 44px; }
   background: var(--housing);
   box-shadow: inset 0 0 0 1px var(--housing-rim), 0 18px 36px -18px rgba(0, 0, 0, 0.9);
 }
+/* 모델 표지판이나 질문 칸에서 시작하면 누른 자리에 나온다 */
+:is(#board-progress, #ask-progress) .prep { position: static; width: 100%; transform: none; }
+:is(#board-progress, #ask-progress):has(.prep.hidden), :is(#board-progress, #ask-progress):empty { display: none; }
 .prep-title { font-size: 15px; font-weight: 700; }
 .prep-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
@@ -669,7 +698,10 @@ a.wordmark { min-height: 44px; }
   gap: 12px 20px;
 }
 
-.cost-note { flex: 1 1 16em; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.start-notes { flex: 1 1 18em; display: grid; gap: 4px; }
+.privacy-note { display: flex; align-items: flex-start; gap: 8px; font-size: 15px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+.privacy-note svg { flex: none; margin-top: 1px; color: var(--ink-2); }
+.cost-note { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
 
 .icon-stop { display: none; }
 .btn-go.active .icon-play { display: none; }
@@ -888,9 +920,37 @@ a.wordmark { min-height: 44px; }
 .evidence-row.is-exceeded dt, .evidence-row.is-exceeded .evidence-value, .evidence-row.is-exceeded small { color: var(--amber); }
 .evidence-row.is-exceeded .evidence-fill { background: var(--amber); }
 
+/* 직접 물어보기 */
+.ask { display: grid; gap: 12px; }
+.ask-row { display: flex; gap: 8px; }
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px; /* 이보다 작으면 iOS가 화면을 확대한다 */
+  color: var(--plate-ink);
+  background: var(--plate);
+}
+.ask-input::placeholder { color: #5d626b; }
+.ask-hint { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.ask-hint.is-error { font-weight: 600; color: var(--ink); }
+.ask:has(.is-error) .ask-input { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--stop); }
+.answer-list { display: grid; }
+.answer-list:empty { display: none; }
+.answer { display: grid; gap: 2px; padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.answer dt { font-size: 14px; color: var(--ink-2); }
+.answer dd { font-size: 15px; font-weight: 500; line-height: 1.55; }
+.answer .answer-meta { font-size: 13px; font-weight: 400; color: var(--ink-3); }
+
 /* 외부 요청 확인 */
 .ledger { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.5; color: var(--ink); }
 .ledger svg { flex: none; margin-top: 1px; color: var(--ink-2); }
+.ledger-detail { display: block; font-size: 13.5px; color: var(--ink-2); }
+.ledger.is-warning strong { color: var(--amber); }
 .ledger span { overflow-wrap: anywhere; min-width: 0; }
 
 /* 분석한 사진 */
@@ -954,7 +1014,7 @@ a.wordmark { min-height: 44px; }
   color: var(--plate-ink);
   box-shadow: inset 0 0 0 4px var(--plate), inset 0 0 0 6px var(--plate-ink), 0 18px 36px -24px rgba(0, 0, 0, 0.9);
 }
-.tally-row { display: grid; justify-items: center; gap: 6px; }
+.tally-row { display: grid; justify-items: center; align-content: space-between; gap: 6px; }
 .tally-row + .tally-row { border-left: 1px solid rgba(18, 20, 24, 0.16); }
 .tally-row dt { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; }
 .tally-row dd {
@@ -1047,8 +1107,24 @@ a.wordmark { min-height: 44px; }
    ========================================================================== */
 
 @media (max-width: 1080px) {
-  .main { grid-template-columns: minmax(0, 1fr); gap: 36px; }
-  .readout { position: static; grid-column: 1; grid-row: auto; }
+  /* 한 줄로 볼 때는 두 묶음을 풀어, 판정과 이유가 사진과 등 바로 아래에 오게 한다 */
+  .main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: none;
+    grid-template-areas: 'source source' 'video signal';
+    gap: 16px 20px;
+  }
+  .stage, .readout { display: contents; }
+  .verdict, .stage-controls, .notice, .samples, .readout > *, .guide-sign { grid-column: 1 / -1; }
+  .verdict { order: 1; margin: 8px 0 4px; }
+  .verdict.is-idle { display: none; }
+  .stage-controls { order: 2; }
+  .notice { order: 3; }
+  .samples { order: 4; }
+  .readout > :not(.verdict) { order: 5; margin-top: 16px; min-width: 0; }
+  .readout > .tally-note { margin-top: -6px; }
+  .guide-sign { order: 6; margin-top: 20px; }
+  [data-source='photo'] .video-wrapper { height: auto; aspect-ratio: 4 / 3; }
 }
 
 @media (max-width: 760px) {
@@ -1067,7 +1143,7 @@ a.wordmark { min-height: 44px; }
   }
   .landing-copy { grid-row: 2; grid-column: 1; padding: 12px 22px 44px; }
   .landing-copy > .wordmark { top: 20px; left: 22px; }
-  .landing-title { font-size: clamp(2.1rem, 9.4vw, 2.6rem); }
+  .landing-title { font-size: clamp(1.75rem, 9.4vw, 2.6rem); }
   .landing-desc { margin-top: 16px; font-size: 16px; }
   .landing-desc br { display: none; }
   .landing-actions { margin-top: 30px; }
@@ -1080,7 +1156,7 @@ a.wordmark { min-height: 44px; }
 
   .main { padding: 16px 16px 40px; }
 
-  .stage {
+  .main {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'source' 'video' 'signal';
     gap: 14px;
@@ -1089,6 +1165,12 @@ a.wordmark { min-height: 44px; }
   .video-wrapper,
   [data-source='photo'] .video-wrapper { aspect-ratio: 4 / 3; height: auto; min-height: 0; }
   .focus-overlay { top: 22px; left: 24px; }
+  .fit-plate { width: calc(100% - 32px); padding: 18px 6px 16px; }
+  .fit { padding: 0 10px; }
+  .fit-picto { width: 84px; }
+  .fit h2 { margin-top: 10px; font-size: 16px; }
+  .fit p { font-size: 13px; line-height: 1.4; }
+  .camera-idle-text:empty { display: none; }
 
   /* 가로형 신호등 (한국 도로의 가로 3색 신호) */
   .signal {
@@ -1116,6 +1198,13 @@ a.wordmark { min-height: 44px; }
   .cache-info { margin-left: 0; margin-right: auto; }
 
   .verdict-word { font-size: 3.25rem; }
+}
+
+@media (max-width: 380px) {
+  .landing { grid-template-rows: 30dvh auto; }
+  .landing-actions { margin-top: 22px; }
+  [data-source='photo'] [data-view='idle'] .osd-corner { display: none; }
+  .privacy-note { font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

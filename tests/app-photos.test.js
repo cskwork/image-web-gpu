@@ -231,3 +231,20 @@ test('clearing the list moves the focus from the disabled button to the photo bu
   click('btn-clear-photos');
   assert.equal(document.activeElement, byId('btn-pick'));
 });
+
+test('choosing an earlier photo in the list brings the picture and the lamps into view', async () => {
+  ready = true;
+  drop('first');
+  await untilList(['first: 집중 중']);
+  await until(() => !byId('btn-pick').disabled, '분석이 끝나기를 기다림');
+  const before = byId('video-wrapper').scrolled;
+  byId('photo-list').children[0].children[0].onclick();
+  assert.equal(byId('video-wrapper').scrolled, before + 1);
+});
+
+test('progress appears where the preparation was started', async () => {
+  goTo('camera');
+  click('btn-load-model');
+  await untilPreparing(1);
+  assert.equal(byId('board-progress').children.at(-1), byId('prep'));
+});

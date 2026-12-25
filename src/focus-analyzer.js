@@ -9,9 +9,10 @@ export const FocusStatus = {
   UNKNOWN: 'unknown',
 };
 
+// 집중하는지는 알 수 없으므로 눈에 보이는 것을 이름으로 쓴다
 export const STATUS_LABELS = {
   [FocusStatus.FOCUSED]: '집중 중',
-  [FocusStatus.DISTRACTED]: '주의 산만',
+  [FocusStatus.DISTRACTED]: '화면 안 봄',
   [FocusStatus.ABSENT]: '자리 비움',
   [FocusStatus.UNKNOWN]: '판정 불가',
 };
@@ -38,6 +39,14 @@ const STEPS = [
   { question: QUESTIONS.ahead, label: '정면을 보고 있나요?', ifNo: [FocusStatus.DISTRACTED, '정면을 보고 있지 않다고 모델이 답했습니다.'] },
   { question: QUESTIONS.eyesOpen, label: '눈을 뜨고 있나요?', ifNo: [FocusStatus.DISTRACTED, '눈을 뜨고 있지 않다고 모델이 답했습니다.'] },
 ];
+
+/** 사용자가 직접 쓰는 질문의 최대 길이. 이 답은 판정에 쓰지 않는다 */
+export const MAX_QUESTION_LENGTH = 200;
+
+export const hasKorean = (text) => /[ㄱ-ㅎㅏ-ㅣ가-힣]/.test(text);
+
+/** @returns {string} 앞뒤 공백을 지운 질문. 물을 수 없으면 빈 문자열 */
+export const cleanQuestion = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_QUESTION_LENGTH);
 
 /**
  * @param {(question: string) => Promise<string>} ask - 같은 이미지에 대해 질문하고 답을 받는다

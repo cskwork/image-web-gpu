@@ -8,7 +8,7 @@ The app is a static Vite site with no backend. Everything below runs in the visi
 |--------|------|
 | `src/app.js` | Flow control. It holds the page state (input, phase, model, photos), routes `#camera` and `#photo`, and connects inputs, engines, and views. |
 | `src/config.js` | The model registry, the rule for the first model choice, and the names of the files each model needs. |
-| `src/face-detector.js` | Face engine: runs MediaPipe Face Landmarker on a canvas or a video. |
+| `src/face-detector.js` | Face engine: runs MediaPipe Face Landmarker on a canvas or a video, and a MediaPipe person detector to tell a hidden face from an empty chair. |
 | `src/infer.js` | Vision engine: runs LFM2-VL through `webgpu-inference.js`, one image at a time. |
 | `src/face-rules.js` | Pure rules: turns landmarks, eye scores, and the head matrix into a verdict with evidence. |
 | `src/focus-analyzer.js` | Status names and labels, and the yes/no questions for the vision model. |
@@ -16,23 +16,24 @@ The app is a static Vite site with no backend. Everything below runs in the visi
 | `src/photo-source.js` | Checks files, decodes them with their EXIF orientation, and scales them to at most 1280 px. |
 | `src/webcam.js` | Opens and closes the camera and captures frames as JPEG data URLs. |
 | `src/model-cache.js` | Stores weights in IndexedDB or OPFS. It does not import an AI runtime, so the page can show saved models before one is loaded. |
-| `src/network-ledger.js` | Counts requests to other origins since analysis started. |
+| `src/network-ledger.js` | Counts requests to other origins since analysis started, and words the result: model downloads are named, any other host is a warning. |
 | `src/download-meter.js`, `src/error-messages.js` | Progress across several files, and errors as sentences with a next step. |
 | `src/views/*` | DOM rendering: signal, verdict and evidence, session, photo list, model list. |
 | `src/webgpu-inference.js`, `src/vl-model.js`, `src/vl-processor.js` | The LFM2-VL runner: session loading, prompt and decode loop, and image preprocessing. |
 
 ## The engine contract
 
-`app.js` loads an engine with dynamic `import()`. Both export the same functions:
+`app.js` loads an engine with dynamic `import()`. Both export the same functions, and the vision engine adds `askPhoto`:
 
 | Function | Meaning |
 |----------|---------|
 | `isReady(modelId)` | The model can be used now. |
 | `prepare(modelId, { onProgress, signal })` | Downloads and initialises. `signal` cancels it. |
 | `analyzePhoto(canvas, { resolution })` | Resolves to one verdict. |
+| `askPhoto(canvas, question, { resolution })` | Vision engine only. Resolves to `{ answer, elapsedMs }` for a question the visitor wrote. |
 | `startLive(video, handlers)` / `stopLive()` | Calls `onVerdict` until stopped. |
 
-A verdict is `{ status, reason, evidence, box }`. `status` is `focused`, `distracted`, `absent`, or `unknown`. `evidence` is a list of measured values with limits, or of text answers.
+A verdict is `{ status, reason, evidence, box, elapsedMs }`. `elapsedMs` is the measured analysis time. `status` is `focused`, `distracted`, `absent`, or `unknown`. `evidence` is a list of measured values with limits, or of text answers.
 
 ## Camera flow
 
@@ -44,17 +45,19 @@ Each start gets a new run object. Results from an earlier run are ignored, and a
 
 ## Photo flow
 
-Files come from the picker, a drop, a paste, or the three sample images. Photos are analysed one by one and never touch the camera session. The list keeps the newest 12 in memory. "이 사진 다시 분석" ("이 사진 분석" for a photo that is still waiting) runs the selected photo, which allows two models to be compared on the same image.
+Files come from the picker, a drop, a paste, or the three sample images. Photos are analysed one by one and never touch the camera session. The list keeps the newest 12 in memory. "이 사진 다시 분석" ("이 사진 분석" for a photo that is still waiting) runs the selected photo. A different model or image size adds a new line above the earlier result (`entryForRun`), so the two can be compared; the same setup replaces its own line. "이 모델로 사진 분석" on the model board does the same after the visitor picks a model there.
 
 A photo added while a model is prepared, or while another photo is judged, appears in the list at once and waits its turn. If the visitor cancels the preparation or it fails, the waiting photos stay in the list as "분석 전" and nothing restarts by itself. A photo added after the cancel starts a new run.
 
 ## Face rules
 
-- No face: **absent**.
-- The 14 eye scores sum to less than 0.03 (for example, only hair is visible): **distracted**.
+- No face and no person: **absent**. No face but a person (detector score of at least 0.3): **unknown**. On live video the person check runs at most every 500 ms, and only while no face is found.
+- The 14 eye scores sum to less than 0.03 (for example, only hair is visible): **unknown**.
 - Both eye-blink scores are above 0.45: **distracted**. Live video needs this for more than 800 ms, so blinks are ignored.
 - The head yaw is above 40° or the pitch above 35°, or the eye-look-out score is above 0.6 or the eye-look-down score above 0.7: **distracted**. Live angles are smoothed.
 - Otherwise: **focused**.
+
+The head angle is checked before the eyelids, because a lowered head also raises the blink score. In a photo with several faces, the largest one is judged and the reason says so.
 
 On live video, a new status must hold for 400 ms before the lamp changes.
 

@@ -11,6 +11,10 @@ const clock = (at) => new Date(at).toLocaleTimeString('ko-KR');
 export function renderSession({ stats, history }) {
   for (const key of ['total', 'focused', 'distracted', 'absent']) $(`stat-${key}`).textContent = stats[key];
 
+  const unreadable = stats.total - stats.focused - stats.distracted - stats.absent;
+  $('tally-note').classList.toggle('hidden', unreadable === 0);
+  $('tally-note').textContent = `얼굴을 확인하지 못한 ${unreadable}번은 전체에만 더했습니다.`;
+
   const rate = focusRate(stats);
   $('focus-rate-value').textContent = rate === null ? '--%' : `${rate}%`;
   $('focus-rate-fill').style.transform = `scaleX(${(rate ?? 0) / 100})`;

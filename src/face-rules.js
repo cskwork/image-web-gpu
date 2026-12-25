@@ -28,25 +28,28 @@ const EYE_SCORES = [
   'eyeWideLeft', 'eyeWideRight',
 ];
 
-/** FaceLandmarker 결과에서 판정에 쓰는 값만 뽑는다. 얼굴이 없으면 null */
+/** FaceLandmarker 결과에서 판정에 쓰는 값만 뽑는다. 여러 명이면 가장 크게 나온 얼굴을 고른다. 얼굴이 없으면 null */
 export function readFaceMetrics(result) {
-  const landmarks = result?.faceLandmarks?.[0];
-  if (!landmarks?.length) return null;
+  const faces = (result?.faceLandmarks ?? []).map((points, index) => ({ points, index, box: boundingBox(points) }));
+  if (faces.length === 0) return null;
+  const area = ({ box }) => box.width * box.height;
+  const { points: landmarks, index, box } = faces.reduce((a, b) => (area(b) > area(a) ? b : a));
 
   const scores = new Map(
-    (result.faceBlendshapes?.[0]?.categories ?? []).map((c) => [c.categoryName, c.score]),
+    (result.faceBlendshapes?.[index]?.categories ?? []).map((c) => [c.categoryName, c.score]),
   );
   const score = (name) => scores.get(name) ?? 0;
-  const { yaw, pitch } = headPose(landmarks, result.facialTransformationMatrixes?.[0]?.data);
+  const { yaw, pitch } = headPose(landmarks, result.facialTransformationMatrixes?.[index]?.data);
 
   return {
     yaw: Math.abs(yaw),
     pitch: Math.abs(pitch),
+    isDown: pitch > 0,
     blink: Math.min(score('eyeBlinkLeft'), score('eyeBlinkRight')),
     lookOut: Math.max(score('eyeLookOutLeft'), score('eyeLookOutRight')),
     lookDown: (score('eyeLookDownLeft') + score('eyeLookDownRight')) / 2,
     quality: EYE_SCORES.reduce((sum, name) => sum + score(name), 0),
-    box: boundingBox(landmarks),
+    box,
   };
 }
 
@@ -73,28 +76,45 @@ function boundingBox(landmarks) {
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
-function decide(metrics, eyesClosed) {
-  if (!metrics) return [FocusStatus.ABSENT, '얼굴이 보이지 않습니다.'];
-  if (metrics.quality < LIMITS.quality) return [FocusStatus.DISTRACTED, '얼굴을 뚜렷하게 확인할 수 없습니다.'];
-  if (eyesClosed) return [FocusStatus.DISTRACTED, '눈을 감고 있습니다.'];
+/**
+ * 확실히 본 것만 말한다. 얼굴을 못 찾은 것과 사람이 없는 것은 다르고,
+ * 고개를 숙이거나 돌리면 눈꺼풀 점수를 믿을 수 없으므로 고개를 눈보다 먼저 본다.
+ */
+function decide(metrics, eyesClosed, people) {
+  if (!metrics) {
+    return people > 0
+      ? [FocusStatus.UNKNOWN, '사람은 보이지만 얼굴을 찾지 못했습니다.']
+      : [FocusStatus.ABSENT, '사람이 보이지 않습니다.'];
+  }
+  if (metrics.quality < LIMITS.quality) return [FocusStatus.UNKNOWN, '얼굴을 뚜렷하게 확인할 수 없습니다.'];
+  if (metrics.pitch > LIMITS.pitch) {
+    return [FocusStatus.DISTRACTED, metrics.isDown ? '고개를 숙이고 있습니다.' : '고개를 들어 위를 보고 있습니다.'];
+  }
   if (metrics.yaw > LIMITS.yaw) return [FocusStatus.DISTRACTED, '고개가 옆으로 돌아가 있습니다.'];
-  if (metrics.pitch > LIMITS.pitch) return [FocusStatus.DISTRACTED, '고개가 위나 아래를 향해 있습니다.'];
+  if (eyesClosed) return [FocusStatus.DISTRACTED, '눈을 감았거나 아래를 내려다보고 있습니다.'];
   if (metrics.lookOut > LIMITS.lookOut || metrics.lookDown > LIMITS.lookDown) {
     return [FocusStatus.DISTRACTED, '시선이 화면을 벗어나 있습니다.'];
   }
   return [FocusStatus.FOCUSED, '얼굴과 시선이 화면을 향해 있습니다.'];
 }
 
-const toVerdict = ([status, reason], metrics) => ({
+const toVerdict = ([status, reason], metrics, people) => ({
   status,
   reason,
-  evidence: evidenceOf(metrics),
+  evidence: evidenceOf(metrics, people),
   box: metrics?.box ?? null,
 });
 
-/** 사진 한 장의 판정: 지속 시간을 알 수 없으므로 보이는 그대로 판정한다 */
-export function judgeStill(metrics) {
-  return toVerdict(decide(metrics, (metrics?.blink ?? 0) > LIMITS.blink), metrics);
+/**
+ * 사진 한 장의 판정: 지속 시간을 알 수 없으므로 보이는 그대로 판정한다
+ * @param {number} people - 사진에서 찾은 사람 수
+ */
+export function judgeStill(metrics, people = 0) {
+  const [status, reason] = decide(metrics, (metrics?.blink ?? 0) > LIMITS.blink, people);
+  let advice = '';
+  if (status === FocusStatus.UNKNOWN) advice = ' 한 사람의 얼굴이 크게 나온 사진을 넣어 보세요.';
+  else if (people > 1) advice = ` ${people}명 중 얼굴이 가장 크게 나온 한 명만 판정했습니다.`;
+  return toVerdict([status, reason + advice], metrics, people);
 }
 
 /**
@@ -107,7 +127,8 @@ export function createLiveJudge() {
   let settled = null; // 현재 켜진 등의 [status, reason]
   let candidate = null; // { status, since }
 
-  return (raw, now) => {
+  /** people은 얼굴이 없을 때만 쓴다 */
+  return (raw, now, people = 0) => {
     let metrics = raw;
     if (raw) {
       const mix = (prev, next) => prev * (1 - SMOOTHING) + next * SMOOTHING;
@@ -122,7 +143,7 @@ export function createLiveJudge() {
     }
 
     const eyesClosed = eyesClosedSince !== null && now - eyesClosedSince > EYES_CLOSED_MS;
-    const next = decide(metrics, eyesClosed);
+    const next = decide(metrics, eyesClosed, people);
 
     if (!settled || next[0] === settled[0]) {
       settled = next;
@@ -133,13 +154,18 @@ export function createLiveJudge() {
       settled = next;
       candidate = null;
     }
-    return toVerdict(settled, metrics);
+    return toVerdict(settled, metrics, people);
   };
 }
 
 /** 판정에 쓴 값과 기준을 화면에 보여주기 위한 목록 */
-function evidenceOf(metrics) {
-  if (!metrics) return [{ label: '얼굴', text: '찾지 못함' }];
+function evidenceOf(metrics, people) {
+  if (!metrics) {
+    return [
+      { label: '얼굴', text: '찾지 못함' },
+      { label: '사람', text: people > 0 ? `${people}명 보임` : '찾지 못함' },
+    ];
+  }
   const row = (label, key, unit = '') => ({
     label,
     value: metrics[key],
@@ -150,7 +176,7 @@ function evidenceOf(metrics) {
   return [
     row('고개 좌우', 'yaw', '°'),
     row('고개 위아래', 'pitch', '°'),
-    row('눈 감김', 'blink'),
+    row('눈꺼풀 내림', 'blink'),
     row('바깥쪽 시선', 'lookOut'),
     row('아래쪽 시선', 'lookDown'),
   ];

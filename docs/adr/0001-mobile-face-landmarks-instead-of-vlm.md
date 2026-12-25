@@ -24,6 +24,10 @@ On devices that `app.js` detects as mobile, load MediaPipe Face Landmarker (floa
 
 The face path is no longer mobile only. It is the default on every device, because it needs no WebGPU and gives a verdict after a 3.8 MB model download. Phones still get no vision model. The rules moved to `src/face-rules.js` and have unit tests. The loop runs on a 50 ms timer instead of `requestAnimationFrame`, which stops in a background tab.
 
+## Update, 2026-12-25
+
+A second small model, EfficientDet-Lite0 (4.6 MB), now finds people. The face model alone reported "away" for a photo that clearly shows two people, because it only knows faces. When it finds no face, the person detector separates an empty chair from a person whose face is not readable. The download is about 8.4 MB in total.
+
 ## Alternatives considered
 
 - A smaller input and a lower token cap on the VLM (`175426d`): not enough.
