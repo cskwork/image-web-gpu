@@ -7,15 +7,15 @@
 
 import { chooseModelId, FACE_MODEL_ID, getAvailableModels, getModelConfig, requiredUrls } from './config.js';
 import { analysisErrorMessage, cameraErrorMessage, modelErrorMessage } from './error-messages.js';
-import { STATUS_LABELS } from './focus-analyzer.js';
+import { cleanQuestion, hasKorean, STATUS_LABELS } from './focus-analyzer.js';
 import { cachedUrls, clearModelCache, getCacheInfo } from './model-cache.js';
-import { createNetworkLedger } from './network-ledger.js';
-import { decodePhoto, MAX_PHOTOS, rejectionMessage, sortPhotoFiles } from './photo-source.js';
+import { createNetworkLedger, ledgerMessage } from './network-ledger.js';
+import { decodePhoto, entryForRun, MAX_PHOTOS, rejectionMessage, sortPhotoFiles } from './photo-source.js';
 import { clearSession, createSession, loadSession, recordVerdict, saveSession } from './session-store.js';
 import { startWebcam, stopWebcam } from './webcam.js';
-import { $ } from './views/dom.js';
-import { hidePreparation, renderModelList, renderPreparation, setBadge } from './views/model-view.js';
-import { createThumbnail, drawPhoto, renderPhotoList } from './views/photo-view.js';
+import { $, formatSeconds } from './views/dom.js';
+import { hidePreparation, placePreparation, renderModelList, renderPreparation, setBadge } from './views/model-view.js';
+import { createThumbnail, drawPhoto, renderAnswers, renderPhotoList, runLabel } from './views/photo-view.js';
 import { renderSession, renderSessionNote } from './views/session-view.js';
 import { drawFaceBox, setAnalyzing, setSignal } from './views/signal-view.js';
 import { renderVerdict, resetVerdict } from './views/verdict-view.js';
@@ -70,10 +70,10 @@ const getResolution = () => Number.parseInt($('resolution-select').value, 10);
 
 const ledger = createNetworkLedger((hosts) => {
   $('ledger').classList.remove('hidden');
-  $('ledger').classList.toggle('has-requests', hosts.length > 0);
-  $('ledger-text').textContent = hosts.length === 0
-    ? '분석을 시작한 뒤 다른 서버로 보낸 요청이 없습니다.'
-    : `분석을 시작한 뒤 다른 서버로 보낸 요청: ${hosts.length}건 (${[...new Set(hosts)].join(', ')})`;
+  const { isSafe, claim, detail } = ledgerMessage(hosts, state.source);
+  $('ledger').classList.toggle('is-warning', !isSafe);
+  $('ledger-claim').textContent = claim;
+  $('ledger-detail').textContent = detail;
 });
 
 // ========================================
@@ -137,6 +137,9 @@ function hideNotice() {
   $('app-notice').classList.add('hidden');
 }
 
+/** 결과를 바꾼 단추가 아래쪽에 있어도 사진과 등이 보이게 한다. 이미 보이면 움직이지 않는다 */
+const revealStage = () => $('video-wrapper').scrollIntoView({ block: 'nearest' });
+
 const announce = (text) => { $('live-announcer').textContent = text; };
 
 // ========================================
@@ -168,14 +171,27 @@ function renderControls() {
     selectedId: state.modelId, cachedIds: state.cachedIds, hasWebGPU: state.hasWebGPU, disabled: locked,
   }, selectModel);
   $('resolution-group').classList.toggle('hidden', model.kind !== 'vlm');
-  $('btn-load-model').disabled = locked || isModelReady();
-  $('btn-load-model').textContent = isModelReady() ? '준비 완료' : '모델 미리 준비';
+  const hasPhoto = state.source === 'photo' && state.photo !== null;
+  $('btn-load-model').disabled = locked || (isModelReady() && !hasPhoto);
+  $('btn-load-model').textContent = hasPhoto ? '이 모델로 사진 분석' : isModelReady() ? '준비 완료' : '모델 미리 준비';
   $('btn-clear-cache').disabled = locked || !state.hasCachedFiles;
 
   if (phase === 'preparing') setBadge('model-badge', '모델 준비 중');
   else if (isModelReady()) setBadge('model-badge', `${model.label} 준비됨`, 'success');
   else setBadge('model-badge', `${model.label} 준비 전`);
   $('cost-note').textContent = costNote(model);
+  renderAsk();
+}
+
+/** 질문 칸은 질문을 읽을 수 있는 모델과 사진이 모두 있을 때만 보인다 */
+function renderAsk() {
+  const model = selectedModel();
+  $('ask').classList.toggle('hidden', model.kind !== 'vlm' || !state.photo);
+  $('ask-hint').textContent = `${model.isEnglishOnly ? '이 모델에는 영어로 물어야 합니다. ' : ''}답이 틀릴 수 있으며 위의 판정에는 쓰지 않습니다.`;
+  $('ask-hint').classList.remove('is-error');
+  $('btn-ask').disabled = state.phase !== 'idle';
+  $('btn-ask').textContent = isModelReady() || state.cachedIds.has(model.id) ? '묻기' : '모델 받고 묻기';
+  renderAnswers(state.photo?.answers ?? []);
 }
 
 function costNote(model) {
@@ -220,12 +236,14 @@ const faceFallback = (model) =>
 
 /**
  * 선택한 모델을 쓸 수 있게 한다. 끝나면 이전 단계로 되돌리지 않고 idle로 둔다.
+ * @param {string} slotId - 진행률을 보여줄 자리
  * @returns {Promise<object|null>} 준비된 엔진. 취소했거나 실패하면 null
  */
-async function prepareModel() {
+async function prepareModel(slotId = 'video-wrapper') {
   const model = selectedModel();
   if (isModelReady()) return engineOf(model);
 
+  placePreparation(slotId);
   const controller = (preparation = new AbortController());
   const opener = document.activeElement;
   setPhase('preparing');
@@ -233,6 +251,7 @@ async function prepareModel() {
     if (!controller.signal.aborted) renderPreparation(model.label, progress);
   };
   onProgress({ status: 'preparing' });
+  $('prep').scrollIntoView({ block: 'nearest' });
   $('btn-cancel-load').focus({ preventScroll: true });
   try {
     engines[model.kind] ??= await ENGINE_LOADERS[model.kind]();
@@ -267,7 +286,11 @@ function cancelPreparation() {
 
 async function handleLoadModel() {
   hideNotice();
-  await prepareModel();
+  if (state.source === 'photo' && state.photo) {
+    await analyzePhotos([state.photo], 'board-progress');
+    return;
+  }
+  await prepareModel('board-progress');
   analyzePhotos([]); // 준비하거나 취소하는 동안 추가된 사진을 이어서 처리한다
 }
 
@@ -298,6 +321,7 @@ async function checkWebGPU() {
     state.hasWebGPU = false;
   }
   if (!state.hasWebGPU) setBadge('webgpu-badge', 'WebGPU 없음');
+  if (IS_MOBILE) $('webgpu-badge').classList.add('hidden'); // 휴대전화의 얼굴 감지에는 필요 없는 정보다
   renderControls();
 }
 
@@ -308,7 +332,7 @@ async function checkWebGPU() {
 function showCameraIdle() {
   $('video-wrapper').dataset.view = 'idle';
   $('camera-idle-text').textContent = '카메라가 꺼져 있습니다. 시작하면 브라우저가 카메라 권한을 묻습니다.';
-  resetVerdict('대기 중', '카메라를 시작하면 현재 상태를 계속 판정합니다.');
+  resetVerdict('대기 중', '카메라를 시작하면 앞에 앉은 한 사람이 화면을 보고 있는지 계속 판정합니다.', { idle: true });
 }
 
 /** 카메라를 쓸 수 없을 때 안내에 붙이는 버튼 */
@@ -379,7 +403,7 @@ function createLiveHandlers(logInterval) {
       drawLiveBox(verdict);
       if (changed) announce(`현재 상태: ${STATUS_LABELS[verdict.status]}`);
       if (changed || now - shownAt >= FACE_RENDER_INTERVAL_MS) {
-        renderVerdict(verdict, `${new Date().toLocaleTimeString('ko-KR')} 기준`);
+        renderVerdict(verdict, `${new Date().toLocaleTimeString('ko-KR')} · 한 번 분석에 ${formatSeconds(verdict.elapsedMs)}`);
         shown = verdict;
         shownAt = now;
       }
@@ -449,17 +473,25 @@ function restoreSession() {
 // 사진
 // ========================================
 
+/** 목록에서 지난 사진을 고른다 */
+function selectPhoto(photo) {
+  showPhoto(photo);
+  renderControls();
+  revealStage();
+}
+
 function showPhoto(photo) {
   state.photo = photo;
-  renderPhotoList(state.photos, photo, showPhoto);
+  renderPhotoList(state.photos, photo, selectPhoto);
+  renderAsk();
   $('btn-reanalyze').classList.toggle('hidden', !photo);
   $('btn-reanalyze').textContent = photo?.verdict || photo?.failed ? '이 사진 다시 분석' : '이 사진 분석';
   if (!photo) {
     $('video-wrapper').dataset.view = 'idle';
     $('camera-idle-text').textContent = IS_MOBILE
-      ? '사진을 고르면 여기에 표시됩니다.'
-      : '사진을 여기에 끌어다 놓거나 붙여 넣으세요.';
-    resetVerdict('대기 중', '사진을 고르면 이 기기에서 분석합니다.');
+      ? ''
+      : '사진을 여기에 끌어다 놓거나 붙여 넣어도 됩니다.';
+    resetVerdict('대기 중', '사진을 고르거나 예시 사진을 눌러 보세요.', { idle: true });
     setSignal(null);
     return;
   }
@@ -467,7 +499,7 @@ function showPhoto(photo) {
   $('video-wrapper').dataset.view = 'photo';
   drawPhoto(photo);
   if (photo.verdict) {
-    renderVerdict(photo.verdict, `${photo.modelLabel} · ${photo.name}`);
+    renderVerdict(photo.verdict, `${runLabel(photo)} · ${photo.name}`);
     setSignal(photo.verdict.status);
   } else {
     resetVerdict(photo.failed ? '분석 실패' : '분석 전', photo.failed ? '이 사진을 분석하지 못했습니다. 다시 분석해 보세요.' : photo.name);
@@ -475,13 +507,18 @@ function showPhoto(photo) {
   }
 }
 
+/** 목록의 한 줄. 같은 사진을 다른 모델로 분석한 줄끼리는 image와 answers를 함께 쓴다 */
+const createEntry = ({ name, image, answers }) => ({
+  name, image, answers, thumbnail: createThumbnail(image), verdict: null, setup: '', modelLabel: '', failed: false,
+});
+
 /** @param {{ name: string, blob: Blob }[]} items */
 async function addPhotos(items, rejected = []) {
   const added = [];
   for (const { name, blob } of items) {
     try {
       const image = await decodePhoto(blob);
-      added.push({ name, image, thumbnail: createThumbnail(image), verdict: null, modelLabel: '', failed: false });
+      added.push(createEntry({ name, image, answers: [] }));
     } catch {
       rejected.push({ name, reason: '이 브라우저가 열 수 없는 이미지 형식입니다' });
     }
@@ -493,7 +530,7 @@ async function addPhotos(items, rejected = []) {
   state.photos = [...added.toReversed(), ...state.photos].slice(0, MAX_PHOTOS);
   if (state.phase !== 'idle') {
     // 모델 준비나 다른 사진의 분석이 끝날 때까지 기다리므로, 받았다는 사실을 바로 보여 준다
-    if (state.photo) renderPhotoList(state.photos, state.photo, showPhoto);
+    if (state.photo) renderPhotoList(state.photos, state.photo, selectPhoto);
     else showPhoto(added[0]);
     announce(`사진 ${added.length}장을 목록에 추가했습니다. 차례가 되면 분석합니다.`);
   }
@@ -508,30 +545,35 @@ function handleFiles(files) {
 }
 
 /** 사진을 한 장씩 차례로 분석한다. 분석 중에 추가된 사진은 뒤에 이어서 처리한다 */
-async function analyzePhotos(photos) {
+async function analyzePhotos(photos, slotId) {
   state.queue.push(...photos);
   if (state.phase !== 'idle' || state.queue.length === 0) return;
 
   showPhoto(state.queue[0]);
-  const engine = await prepareModel();
+  if (!slotId) revealStage();
+  const engine = await prepareModel(slotId);
   if (!engine) {
     analyzePhotos([]); // 취소가 끝나기 전에 추가된 사진이 있으면 다시 시작한다
     return;
   }
 
-  const { label } = selectedModel();
+  const run = currentRun();
   const opener = document.activeElement;
   ledger.start();
   setPhase('judging');
+  revealStage();
   while (state.queue.length > 0) {
-    const photo = state.queue.shift();
-    if (!state.photos.includes(photo)) continue; // 목록에서 지워진 사진
+    const queued = state.queue.shift();
+    if (!state.photos.includes(queued)) continue; // 목록에서 지워진 사진
+    const photo = entryForRun(state.photos, queued, run.setup) ?? addRunEntry(queued);
     showPhoto(photo);
+    resetVerdict('분석 중', photo.name);
     setAnalyzing(true);
     await nextPaint(); // 얼굴 감지는 동기 실행이므로 진행 표시를 먼저 그린다
     try {
-      photo.verdict = await engine.analyzePhoto(photo.image, { resolution: getResolution() });
-      photo.modelLabel = label;
+      photo.verdict = await engine.analyzePhoto(photo.image, { resolution: run.resolution });
+      photo.setup = run.setup;
+      photo.modelLabel = run.label;
       photo.failed = false;
     } catch (err) {
       console.error('사진 분석 실패:', err);
@@ -548,6 +590,62 @@ async function analyzePhotos(photos) {
   }
   setPhase('idle');
   returnFocus(opener);
+}
+
+/** 지금 고른 모델과 크기. 얼굴 감지는 크기를 쓰지 않는다 */
+function currentRun() {
+  const { id, kind, label } = selectedModel();
+  const resolution = getResolution();
+  return kind === 'vlm'
+    ? { resolution, setup: `${id}@${resolution}`, label: `${label} ${resolution}px` }
+    : { resolution, setup: id, label };
+}
+
+/** 같은 사진의 새 결과를 앞 결과 바로 위에 놓는다 */
+function addRunEntry(photo) {
+  const entry = createEntry(photo);
+  state.photos = state.photos.toSpliced(state.photos.indexOf(photo), 0, entry).slice(0, MAX_PHOTOS);
+  return entry;
+}
+
+async function handleAsk(event) {
+  event.preventDefault();
+  const input = $('ask-input');
+  const question = cleanQuestion(input.value);
+  const { photo } = state;
+  if (state.phase !== 'idle' || !photo) return;
+  const problem = !question ? '질문을 먼저 써 주세요.'
+    : selectedModel().isEnglishOnly && hasKorean(question) ? '이 모델은 한국어 질문을 이해하지 못합니다. 영어로 써 주세요.'
+      : '';
+  if (problem) {
+    $('ask-hint').textContent = problem;
+    $('ask-hint').classList.add('is-error');
+    input.focus();
+    announce(problem);
+    return;
+  }
+
+  hideNotice();
+  const engine = await prepareModel('ask-progress');
+  if (!engine) {
+    analyzePhotos([]);
+    return;
+  }
+  const run = currentRun();
+  ledger.start();
+  setPhase('judging');
+  $('btn-ask').textContent = '답하는 중';
+  try {
+    const { answer, elapsedMs } = await engine.askPhoto(photo.image, question, { resolution: run.resolution });
+    photo.answers.unshift({ question, answer, elapsedMs, modelLabel: run.label });
+    announce(`${question} ${answer}`);
+  } catch (err) {
+    console.error('질문 실패:', err);
+    showNotice(analysisErrorMessage(err), { error: true, action: faceFallback(selectedModel()) });
+  }
+  setPhase('idle');
+  if (state.source === 'photo') input.focus({ preventScroll: true });
+  analyzePhotos([]); // 답하는 동안 추가된 사진을 이어서 처리한다
 }
 
 /** requestAnimationFrame은 가려진 탭에서 멈추므로 타이머로 한 번 그릴 시간을 준다 */
@@ -575,6 +673,7 @@ function handleClearPhotos() {
   state.queue = [];
   hideNotice();
   showPhoto(null);
+  renderControls();
   $('btn-pick').focus(); // 누른 버튼은 비활성화되어 초점을 잃는다
 }
 
@@ -626,6 +725,8 @@ function init() {
     hideNotice();
     analyzePhotos([state.photo]);
   });
+  $('ask').addEventListener('submit', handleAsk);
+  $('ask-input').addEventListener('input', renderAsk);
   $('btn-clear-photos').addEventListener('click', handleClearPhotos);
   $('app-notice-close').addEventListener('click', hideNotice);
   $('app-notice-action').addEventListener('click', () => {

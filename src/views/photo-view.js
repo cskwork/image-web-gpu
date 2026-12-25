@@ -3,7 +3,7 @@
  */
 
 import { STATUS_LABELS } from '../focus-analyzer.js';
-import { $, el } from './dom.js';
+import { $, el, formatSeconds } from './dom.js';
 import { drawFaceBox } from './signal-view.js';
 
 export function drawPhoto(photo) {
@@ -20,7 +20,7 @@ export function renderPhotoList(photos, selected, onSelect) {
   $('photo-list').replaceChildren(
     ...(photos.length > 0
       ? photos.map((photo) => photoItem(photo, photo === selected, onSelect))
-      : [el('li', { className: 'history-empty', textContent: '사진을 고르거나 예시 사진을 누르면 결과가 여기에 쌓입니다.' })]),
+      : [el('li', { className: 'history-empty', textContent: '아직 분석한 사진이 없습니다.' })]),
   );
 }
 
@@ -33,9 +33,22 @@ function photoItem(photo, isSelected, onSelect) {
       el('span', { className: 'photo-item-name', textContent: photo.name, title: photo.name }),
       el('span', { className: 'history-meta' },
         el('span', { className: `history-status ${verdict?.status ?? ''}`, textContent: status }),
-        verdict ? el('span', { textContent: photo.modelLabel }) : '')));
+        verdict ? el('span', { textContent: runLabel(photo) }) : '')));
   if (isSelected) button.setAttribute('aria-current', 'true');
   return el('li', {}, button);
+}
+
+/** "비전 모델 기본 256px · 0.84초" */
+export function runLabel({ modelLabel, verdict }) {
+  return verdict?.elapsedMs === undefined ? modelLabel : `${modelLabel} · ${formatSeconds(verdict.elapsedMs)}`;
+}
+
+/** 직접 쓴 질문과 답. 최근 것이 앞에 온다 */
+export function renderAnswers(answers) {
+  $('answer-list').replaceChildren(...answers.map(({ question, answer, modelLabel, elapsedMs }) => el('div', { className: 'answer' },
+    el('dt', { textContent: question }),
+    el('dd', { textContent: answer || '모델이 답을 내놓지 않았습니다.' }),
+    el('dd', { className: 'answer-meta', textContent: `${modelLabel} · ${formatSeconds(elapsedMs)}` }))));
 }
 
 export function createThumbnail(image) {

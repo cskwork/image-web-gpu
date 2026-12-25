@@ -39,6 +39,16 @@ export function rejectionMessage(rejected) {
     : `파일 ${rejected.length}개를 분석하지 못했습니다. 첫 번째 파일 “${name}”의 이유: ${first.reason}.`;
 }
 
+/**
+ * 분석 결과를 적을 항목을 고른다. 모델이나 크기를 바꿔 다시 분석하면 앞 결과를 남겨 비교할 수 있게 한다.
+ * @param {string} setup - 모델과 이미지 크기를 나타내는 값
+ * @returns {object|null} 덮어쓸 항목. 새 항목이 필요하면 null
+ */
+export function entryForRun(photos, photo, setup) {
+  if (!photo.verdict) return photo;
+  return photos.find((other) => other.image === photo.image && other.setup === setup) ?? null;
+}
+
 /** 이미지를 방향 정보대로 펼치고 줄여서 캔버스로 돌려준다 */
 export async function decodePhoto(blob) {
   const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });

@@ -6,6 +6,9 @@
 export const FACE_MODEL_ID = 'face-landmarker';
 export const FACE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+// 얼굴이 없을 때 사람도 없는지 확인한다. 이것이 없으면 뒤돌아선 사람을 "자리 비움"이라고 말하게 된다
+export const PERSON_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite';
 
 const HF_450M = 'https://huggingface.co/onnx-community/LFM2-VL-450M-ONNX/resolve/main';
 const HF_1_6B = 'https://huggingface.co/LiquidAI/LFM2.5-VL-1.6B-ONNX/resolve/main';
@@ -38,7 +41,7 @@ export const MODELS = {
     kind: 'face',
     label: '얼굴 감지',
     summary: '고개 방향과 눈을 재서 실시간으로 판정합니다. WebGPU가 없어도 됩니다.',
-    size: '약 3.8 MB',
+    size: '약 8.4 MB',
   },
   // === 450M 모델 ===
   'LFM2-VL-450M-Q4F16': {
@@ -46,8 +49,9 @@ export const MODELS = {
     path: HF_450M,
     kind: 'vlm',
     label: '비전 모델 기본',
-    summary: '장면 전체를 보고 짧은 질문에 예나 아니요로 답하는 비전 언어 모델입니다.',
+    summary: '장면 전체를 보고 정해진 질문 세 개에 답합니다. 사진 화면에서는 질문을 직접 쓸 수도 있습니다.',
     size: '약 316 MB',
+    isEnglishOnly: true, // 한국어로 물으면 중국어로 엉뚱한 답을 한다 (2026-12-25 확인)
     arch: ARCH_450M,
     quantization: { decoder: 'q4f16', visionEncoder: 'q4f16' },
   },
@@ -111,9 +115,15 @@ export function graphFiles(basePath, name) {
   };
 }
 
+/** 모델 파일을 받는 서버. 이 밖으로 나간 요청은 모델 내려받기가 아니다 */
+export const isModelHost = (host) => {
+  const known = new Set(Object.values(MODELS).flatMap(requiredUrls).map((url) => new URL(url).host));
+  return known.has(host) || host.endsWith('.hf.co');
+};
+
 /** 모델이 브라우저에 모두 저장되어 있는지 판정할 때 쓰는 파일 목록 */
 export function requiredUrls(model) {
-  if (model.kind === 'face') return [FACE_MODEL_URL];
+  if (model.kind === 'face') return [FACE_MODEL_URL, PERSON_MODEL_URL];
   return Object.values(graphNames(model)).flatMap((name) => {
     const { graph, data } = graphFiles(model.path, name);
     return [graph, ...data.map((d) => d.url)];

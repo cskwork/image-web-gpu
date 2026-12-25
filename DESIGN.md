@@ -120,7 +120,7 @@ The palette has three signal lights, two kinds of road sign, and a night ground.
 
 ### Primary
 - **Go Teal** (#1fd1ad): the "집중" lamp, the start button, the focus-rate meter and LED digits. It's a blue-green LED rather than a leafy green, because that's what real LED signals emit.
-- **Signal Amber** (#ffb020): the "산만" lamp and warning notices.
+- **Signal Amber** (#ffb020): the "화면 안 봄" lamp and warning notices.
 - **Stop Red** (#ff4d3f): the "부재" lamp, the stop-monitoring state, and error notices.
 
 ### Secondary
@@ -165,7 +165,7 @@ The palette has three signal lights, two kinds of road sign, and a night ground.
 
 On desktop (1080px and up), the page is two columns. On the left, a stage holds the input switch, the frame (16:10) with the vertical signal head beside it, and the controls under both. The guide-sign model board sits below the stage. On the right is a sticky readout column (320–400px) with the verdict, its evidence, the request counter, and then either the camera session (focus rate, tally plate, step row, history) or the list of analysed photos. In photo mode the frame is lower and the lenses are 64px, so the sample photos fit in the first screen. The max width is 1520px, with 28px gutters and 32px between the columns.
 
-Below 1080px the readout stacks under the stage, and the model board comes last. Below 760px the signal head turns horizontal (red, amber, green from left to right, like Korean horizontal signals), the lens shrinks from 84px to 64px, the camera frame goes to 4:3, and the primary buttons fill the full width. On mobile, the landing puts the key art in the top 42dvh and the copy below it.
+Below 1080px the columns dissolve into one: the frame and signal come first, then the verdict and its reason, the controls, the samples, the evidence and lists, and the model board last. Download progress appears next to the button that started it. Below 760px the signal head turns horizontal (red, amber, green from left to right, like Korean horizontal signals), the lens shrinks from 84px to 64px, the camera frame goes to 4:3, and the primary buttons fill the full width. On mobile, the landing puts the key art in the top 42dvh and the copy below it.
 
 Spacing rhythm: 8, 12, 16, and 28px. Headings get more space above than below.
 
@@ -183,7 +183,7 @@ Signs have gently rounded corners: 6px for plates, 8px for controls, 10px for pa
 ## Components
 
 ### Signal Head (signature)
-A housing with three visored lenses (부재, 산만, 집중 from top to bottom) and an LED countdown window showing the focus rate. An unlit lens shows a dim LED dot grid and a ghost pictogram. A lit lens shows bright LED dots, a dark pictogram, and emitted glow. States change instantly, and the previous lamp decays over 520ms (switched off under reduced motion). The whole head is `role="img"` with a live `aria-label`.
+A housing with three visored lenses (부재, 화면 안 봄, 집중 from top to bottom) and an LED countdown window showing the focus rate. An unlit lens shows a dim LED dot grid and a ghost pictogram. A lit lens shows bright LED dots, a dark pictogram, and emitted glow. States change instantly, and the previous lamp decays over 520ms (switched off under reduced motion). The whole head is `role="img"` with a live `aria-label`.
 
 ### Buttons
 - **Go (primary):** Go Teal on dark teal ink, 52px tall, 8px radius. Switches to Stop Red with dark red ink while the camera is on (white on Stop Red is only 3.3:1). When disabled it becomes a housing-colored slab.
@@ -206,6 +206,9 @@ One row per measured value: label, value and limit in sign numerals, and a flat 
 
 ### Tally Plate
 A white auxiliary sign with four counts side by side, with a lamp-colored key dot next to each label.
+
+### Fit Plate
+Before a photo is chosen, the frame holds a white auxiliary sign with two pictograms side by side: a photo that fits (one person at a screen) and one that does not (people standing, struck through with a black line). It uses Plate Ink only, never a signal color.
 
 ### Step Row
 Twenty LED cells in a housing strip, oldest to newest from left to right. Empty cells stay dark, and the newest cell gets a white ring.

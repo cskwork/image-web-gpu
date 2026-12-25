@@ -23,22 +23,22 @@ web
 ## Product Purpose
 
 A browser app that watches the webcam, or looks at photos the visitor picks, and
-classifies the person in frame as focused (집중), distracted (주의 산만), or away
-(자리 비움). The camera mode keeps a running tally, a focus rate, and a timestamped
+classifies the one person at the desk as looking at the screen (집중), not looking at it (화면 안 봄), or away
+(자리 비움). When a person is visible but the face is not, it says so (판정 불가) and lights no lamp. The camera mode keeps a running tally, a focus rate, and a timestamped
 history. Success is: a visitor gets a first verdict within a minute, with or without a
 camera or WebGPU, and nothing leaves the device.
 
 ## Positioning
 
-All inference runs on the visitor's own device. MediaPipe Face Landmarker (about
-3.8 MB, real time) is the default everywhere. Desktop can switch to LiquidAI LFM2-VL
+All inference runs on the visitor's own device. MediaPipe face and person models (about
+8.4 MB, real time) is the default everywhere. Desktop can switch to LiquidAI LFM2-VL
 vision-language models through ONNX Runtime Web on WebGPU. No frames are sent to a server.
 
 ## Operating Context
 
 - Any current browser runs the face model. The vision models need desktop Chrome or
   Edge with WebGPU to be usable.
-- First use downloads model weights (about 3.8 MB for the face model,
+- First use downloads model weights (about 8.4 MB for the face and person models,
   316 MB to 2.3 GB for the vision models) from Hugging Face or Google Storage and caches them in the
   browser (OPFS/IndexedDB). A clear-cache control exists.
 - The camera mode requires camera permission; the photo mode does not. The site is served with COOP/COEP headers
@@ -47,13 +47,14 @@ vision-language models through ONNX Runtime Web on WebGPU. No frames are sent to
 ## Capabilities and Constraints
 
 - Inputs: live camera, or photos (picker, drop, paste, three AI-generated samples).
-- Model choice: 얼굴 감지 (약 3.8 MB, all devices); on desktop also 비전 모델 기본
+- Model choice: 얼굴 감지 (약 8.4 MB, all devices); on desktop also 비전 모델 기본
   (약 316 MB), 고성능 (약 1.8 GB), 고정밀 (약 2.3 GB).
 - Capture resolution choice (desktop): 256, 384 (recommended), 448, 512 px.
-- Live states: 대기 중, 분석 중, 집중 중, 주의 산만, 자리 비움, 판정 불가. A photo can also be
+- Live states: 대기 중, 분석 중, 집중 중, 화면 안 봄, 자리 비움, 판정 불가. A photo can also be
   분석 전 or 분석 실패.
-- Every verdict shows its evidence: measured values against limits, or the model's answers.
-- A counter shows requests to other servers since analysis started.
+- Every verdict shows its evidence (measured values against limits, or the model's answers) and the measured analysis time.
+- The same photo keeps one result per model and image size. With a vision model, visitors can ask their own question about a photo (English only for the 450M model).
+- A counter shows requests to other servers since analysis started, and names model downloads as such.
 - Session stats (camera only): total, focused, distracted, absent, focus rate, last 20 history rows.
 - Frontend only: no backend, no accounts, no analytics.
 - Korean UI (lang="ko").

@@ -14,8 +14,9 @@ export function renderVerdict({ status, reason, evidence }, meta) {
   $('evidence-list').replaceChildren(...evidence.map(evidenceRow));
 }
 
-export function resetVerdict(word, description) {
-  $('current-status').className = 'verdict';
+/** @param {{ idle?: boolean }} options - 아직 분석할 것이 없는 상태. 좁은 화면에서는 자리를 차지하지 않는다 */
+export function resetVerdict(word, description, { idle = false } = {}) {
+  $('current-status').className = idle ? 'verdict is-idle' : 'verdict';
   $('verdict-word').textContent = word;
   $('current-description').textContent = description;
   $('verdict-meta').textContent = '';
